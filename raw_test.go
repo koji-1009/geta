@@ -109,10 +109,11 @@ func rawTable(closed *bool, pdf func() io.Reader) geta.Table {
 }
 
 // An input's raw body is the bytes of the media type its tag names: read
-// whole into a []byte (nil *[]byte when absent and optional) or handed over
-// as an io.Reader, bounded by the body limit (413, for a reader when the
-// handler reads past it), and a 415 naming the media type for another
-// Content-Type or a content coding, as any body is.
+// whole into a []byte (nil *[]byte when absent and optional; zero bytes of
+// the media type are an empty file, not an absent one) or handed over as an
+// io.Reader, bounded by the body limit (413, for a reader when the handler
+// reads past it), and a 415 naming the media type for another Content-Type
+// or a content coding, as any body is.
 func TestRawRequestBodies(t *testing.T) {
 	var closed bool
 	c := getatest.New(t, rawTable(&closed, func() io.Reader { return strings.NewReader("%PDF") }))
@@ -133,13 +134,21 @@ func TestRawRequestBodies(t *testing.T) {
 	if res := c.Send(req); res.Status != http.StatusUnsupportedMediaType || res.Header.Get("Accept-Encoding") != "identity" {
 		t.Fatal(res.Status, res.Header)
 	}
-	if res := c.Content(http.MethodPost, "/import", "text/csv", nil); res.Status != 400 {
+	// Zero bytes of text/csv are an empty file; with no Content-Type they
+	// are no body.
+	if res := c.Content(http.MethodPost, "/import", "text/csv", nil); res.Status != 200 || res.JSON[counted]().Bytes != 0 {
+		t.Fatal(res.Status, res.Text())
+	}
+	if res := c.Post("/import", nil); res.Status != 400 {
 		t.Fatal(res.Status, res.Text())
 	}
 	if res := c.Content(http.MethodPost, "/import", "text/csv", bytes.Repeat([]byte("a"), 1<<20+1)); res.Status != http.StatusRequestEntityTooLarge {
 		t.Fatal(res.Status, res.Text())
 	}
-	if res := c.Content(http.MethodPut, "/import", "text/csv", nil); res.Status != 200 || res.JSON[counted]().Bytes != -1 {
+	if res := c.Content(http.MethodPut, "/import", "text/csv", nil); res.Status != 200 || res.JSON[counted]().Bytes != 0 {
+		t.Fatal(res.Status, res.Text())
+	}
+	if res := c.Put("/import", nil); res.Status != 200 || res.JSON[counted]().Bytes != -1 {
 		t.Fatal(res.Status, res.Text())
 	}
 	if res := c.Content(http.MethodPut, "/blobs/a", "application/octet-stream", make([]byte, 16)); res.Status != 200 || res.JSON[counted]().Bytes != 16 {

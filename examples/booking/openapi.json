@@ -140,13 +140,28 @@
         },
         "oneOf": [
           {
-            "$ref": "#/components/schemas/Rename"
+            "$ref": "#/components/schemas/Rename",
+            "properties": {
+              "kind": {
+                "const": "rename"
+              }
+            }
           },
           {
-            "$ref": "#/components/schemas/Reschedule"
+            "$ref": "#/components/schemas/Reschedule",
+            "properties": {
+              "kind": {
+                "const": "reschedule"
+              }
+            }
           },
           {
-            "$ref": "#/components/schemas/Cancel"
+            "$ref": "#/components/schemas/Cancel",
+            "properties": {
+              "kind": {
+                "const": "cancel"
+              }
+            }
           }
         ]
       },
@@ -161,13 +176,28 @@
         },
         "oneOf": [
           {
-            "$ref": "#/components/schemas/Rename-Input"
+            "$ref": "#/components/schemas/Rename-Input",
+            "properties": {
+              "kind": {
+                "const": "rename"
+              }
+            }
           },
           {
-            "$ref": "#/components/schemas/Reschedule-Input"
+            "$ref": "#/components/schemas/Reschedule-Input",
+            "properties": {
+              "kind": {
+                "const": "reschedule"
+              }
+            }
           },
           {
-            "$ref": "#/components/schemas/Cancel-Input"
+            "$ref": "#/components/schemas/Cancel-Input",
+            "properties": {
+              "kind": {
+                "const": "cancel"
+              }
+            }
           }
         ]
       },

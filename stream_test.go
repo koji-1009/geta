@@ -272,7 +272,8 @@ func TestSpecialOutputsAreDocumented(t *testing.T) {
 	}
 	src := func(ctx context.Context) *geta.Stream[change] { return nil }
 	m = doc(t, accepts(t, streamRoute(src)))
-	if got := compact(t, at(t, m, "paths", "/events", "get", "responses", "200", "content")); got != `{"text/event-stream":{"schema":{"$ref":"#/components/schemas/change"}}}` {
+	// 3.1 has no schema per event (TestStreamResponsesAreDocumented).
+	if got := compact(t, at(t, m, "paths", "/events", "get", "responses", "200", "content")); got != `{"text/event-stream":{}}` {
 		t.Fatal(got)
 	}
 }

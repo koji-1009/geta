@@ -22,7 +22,13 @@ type Field struct {
 	// query, a deepObject unless it has methods or is a geta.File).
 	Object    bool
 	Interface bool // the type is an interface
-	Cookie    bool // the type is *http.Cookie
+	// Cookie reports that the type after one pointer is a geta.Cookie;
+	// CookieValue is its value type, as reflect writes it ("int"), and
+	// CookieKind that type's kind, as Kind names a field's ("" leaves it
+	// unjudged).
+	Cookie      bool
+	CookieValue string
+	CookieKind  string
 	// Text reports that the type (after one pointer) or a pointer to it
 	// implements encoding.TextMarshaler or encoding.TextUnmarshaler.
 	Text bool
@@ -96,6 +102,7 @@ var (
 	CheckInputType        func(typ string, isStruct bool) error
 	CheckInputField       func(f Field, seen map[string]string) (walk bool, err error)
 	CheckDeepObjectField  func(f Field, seen map[string]string) (walk bool, err error)
+	CheckDeepMembers      func(name string, members int) error
 	CheckFormField        func(f Field, multipart bool, seen map[string]string) (walk bool, err error)
 	CheckEnvelopeField    func(f Field, seen map[string]bool) error
 	CheckEnvelopeMedia    func(seen map[string]bool) error

@@ -109,6 +109,7 @@ func TestStreamOfASealedTypeIn32(t *testing.T) {
 
 // A stream's events are written, so their schema is the response
 // component's, the one without -Input, though a request reads the type too.
+// 3.1 states no event schema (TestStreamResponsesAreDocumented).
 type note2 struct {
 	Text string `json:"text"`
 }
@@ -134,12 +135,13 @@ func TestStreamEventsReferToTheResponseComponent(t *testing.T) {
 		}
 		m := doc(t, app)
 		at(t, m, "components", "schemas", "note2-Input")
-		var ref any
-		if v == geta.OpenAPI32 {
-			ref = at(t, m, "paths", "/n", "get", "responses", "200", "content", "text/event-stream", "itemSchema", "properties", "data", "contentSchema")
-		} else {
-			ref = at(t, m, "paths", "/n", "get", "responses", "200", "content", "text/event-stream", "schema")
+		if v == geta.OpenAPI31 {
+			if got := compact(t, at(t, m, "paths", "/n", "get", "responses", "200", "content")); got != `{"text/event-stream":{}}` {
+				t.Errorf("%s: %s", v, got)
+			}
+			continue
 		}
+		ref := at(t, m, "paths", "/n", "get", "responses", "200", "content", "text/event-stream", "itemSchema", "properties", "data", "contentSchema")
 		if got := compact(t, ref); got != `{"$ref":"#/components/schemas/note2"}` {
 			t.Errorf("%s: %s", v, got)
 		}
@@ -249,9 +251,9 @@ func TestDescribedRowsHaveSummariesIn32(t *testing.T) {
 // In 3.2 every status an envelope's status field declares names its cookies
 // in Set-Cookie.
 type cookieChoice struct {
-	Status  int          `status:"200|201"`
-	Session *http.Cookie `cookie:"sid"`
-	Body    ok           `body:"json"`
+	Status  int                  `status:"200|201"`
+	Session *geta.Cookie[string] `cookie:"sid"`
+	Body    ok                   `body:"json"`
 }
 
 func TestSetCookieOnEveryDeclaredStatusIn32(t *testing.T) {

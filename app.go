@@ -148,8 +148,10 @@ func (a *App) Documented(m Match, status int) (documented, matched bool) {
 // checked. A nil header checks none, as for a stream's events.
 //
 // The body is checked when it is a JSON body of a success status, an event
-// stream (each event's data against the event type), or the problem of a
-// failure status an [OnAsProblem] row answers. An empty body, a raw body, an
+// stream (each event's data against the event type, which a 3.2 document
+// states for each event and a 3.1 document, having no schema per event,
+// leaves unstated), or the problem of a failure status an [OnAsProblem] row
+// answers. An empty body, a raw body, an
 // upgrade, and a plain problem are not checked. [Limits] do not apply: a
 // response string past MaxStringLength conforms unless a declared maxLength
 // refuses it. A response that fails on both is reported for both, headers

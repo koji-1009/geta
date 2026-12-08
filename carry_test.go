@@ -32,7 +32,6 @@ type carryIn struct {
 
 const (
 	headerPattern = `^(?:[^\x00-\x20\x7F](?:[^\x00-\x08\x0A-\x1F\x7F]*[^\x00-\x20\x7F])?)?$`
-	cookiePattern = `^[\x20\x21\x23-\x3A\x3C-\x5B\x5D-\x7E]*$`
 	// An element of a header list: no comma, not empty.
 	elementPattern = `^[^\x00-\x20\x7F,](?:[^\x00-\x08\x0A-\x1F\x7F,]*[^\x00-\x20\x7F,])?$`
 )
@@ -46,10 +45,11 @@ func carryApp(t *testing.T, got **carryIn) geta.Table {
 }
 
 // A header parameter's document says what a header field value carries
-// (RFC 9110 section 5.5), and a cookie's what net/http reads of a cookie,
-// for every type whose text could hold more; an author's pattern keeps its
-// place, the carrier's joining it in allOf.
-func TestHeaderAndCookieParametersDocumentWhatTheyCarry(t *testing.T) {
+// (RFC 9110 section 5.5), for every type whose text could hold more; an
+// author's pattern keeps its place, the carrier's joining it in allOf. A
+// cookie, percent-decoded, carries any text, as a query parameter does
+// (TestCookieParametersCarryAnyText).
+func TestHeaderParametersDocumentWhatTheyCarry(t *testing.T) {
 	var got *carryIn
 	d := doc(t, accepts(t, carryApp(t, &got)))
 	schemas := map[string]any{}
@@ -60,7 +60,7 @@ func TestHeaderAndCookieParametersDocumentWhatTheyCarry(t *testing.T) {
 	for name, want := range map[string]any{
 		"X-Name": header,
 		"X-Tag": map[string]any{"type": "array", "items": map[string]any{"pattern": elementPattern, "type": "string", "maxLength": 4096},
-			"maxItems": 8192},
+			"minItems": 1, "maxItems": 8192},
 		"X-Kind": map[string]any{"type": "string", "pattern": "^[a-z ]+$", "allOf": []any{map[string]any{"pattern": headerPattern}},
 			"maxLength": 4096},
 		"X-Mode":  map[string]any{"type": "string", "enum": []any{"a", "b c"}},
@@ -68,7 +68,7 @@ func TestHeaderAndCookieParametersDocumentWhatTheyCarry(t *testing.T) {
 		"X-Token": header,
 		"X-Count": map[string]any{"type": "integer", "format": "int64"},
 		"q":       map[string]any{"type": "string", "maxLength": 4096},
-		"sess":    map[string]any{"type": "string", "pattern": cookiePattern, "maxLength": 4096},
+		"sess":    map[string]any{"type": "string", "maxLength": 4096},
 		"choice":  map[string]any{"type": "string", "enum": []any{"x", "y z"}},
 	} {
 		if g, w := compact(t, schemas[name]), compact(t, want); g != w {
@@ -111,20 +111,20 @@ type carryEnumHeader struct {
 }
 
 type carryEnumCookie struct {
-	Mode *string `cookie:"mode" schema:"enum=a|b;c"`
+	Mode *string `cookie:"mode" schema:"enum=a| b;c"`
 }
 
 type carryEnumQuery struct {
 	Mode *string `query:"mode" schema:"enum=a| b"`
 }
 
-// An enum member a header or a cookie cannot carry would be documented and
-// never received: geta.New refuses it.
-func TestEnumMembersAHeaderOrCookieCannotCarryAreRefused(t *testing.T) {
+// An enum member a header cannot carry would be documented and never
+// received: geta.New refuses it. A query parameter or a cookie, both
+// percent-decoded, carries any member.
+func TestEnumMembersAHeaderCannotCarryAreRefused(t *testing.T) {
 	rejects(t, one("/x", get(func(context.Context, *carryEnumHeader) (*ok, error) { return nil, nil })),
 		`carryEnumHeader.Mode: header parameter "X-Mode": enum member " b" is not a valid header field value`)
-	rejects(t, one("/x", get(func(context.Context, *carryEnumCookie) (*ok, error) { return nil, nil })),
-		`carryEnumCookie.Mode: cookie parameter "mode": enum member "b;c" is not a valid cookie value`)
+	accepts(t, one("/x", get(func(context.Context, *carryEnumCookie) (*ok, error) { return nil, nil })))
 	accepts(t, one("/x", get(func(context.Context, *carryEnumQuery) (*ok, error) { return nil, nil })))
 }
 

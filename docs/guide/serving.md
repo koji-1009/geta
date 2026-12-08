@@ -22,7 +22,9 @@ if err := geta.Run(ctx, &http.Server{Addr: ":8080", Handler: a}); err != nil { l
 ### The document
 
 - `a.OpenAPI()`: deterministic byte for byte, independent of table order. 3.1.0 default; 3.2.0 via `geta.WithOpenAPI(geta.OpenAPI32)`; other versions fail `geta.New`.
-- 3.2 adds (3.1 unchanged): per-event stream description (`itemSchema`: `data` a string whose `contentSchema` is the event type; `event`/`id` required when the type names/identifies every event); a `summary` (reason phrase) per response; envelope cookies in its `Set-Cookie` schema; `Route.Query` as the path's `query`.
+- 3.2 adds: per-event stream description (`itemSchema`: `data` a string whose `contentSchema` is the event type; `event`/`id` required when the type names/identifies every event); a `summary` (reason phrase) per response; envelope cookies in its `Set-Cookie` schema, each a string, the line after `name=` (3.1 states `Set-Cookie` a string); `Route.Query` as the path's `query`.
+- 3.1, which cannot state those, states only what holds: an event stream as `"text/event-stream": {}` ([Streams](streams.md#streams)).
+- Both give a cookie parameter a plain `schema` and no `style`: the default, `form`, is how geta reads it, percent-decoded ([Input](operations.md#input)).
 - A tag is a name in `Doc.Tags`; no 3.2 tag fields.
 - Every status an operation can answer is listed ([Declaring what a middleware answers](middleware.md#declaring-what-a-middleware-answers)).
 - Text must be UTF-8. Non-UTF-8 `Doc.Summary`, `Description`, `OperationID`, tag, or failure row detail fails `geta.New`, naming operation and field (`GET /t (file.go:12): Doc.Summary "caf\xe9" is not UTF-8`). Other text (`doc` tag, `WithInfo`) is named by JSON Pointer (`OpenAPI document text at /components/schemas/T/properties/a/description is not UTF-8: ...`).
@@ -42,7 +44,7 @@ tbl.Routes = append(tbl.Routes, geta.Entry{Path: "/openapi.json", Route: geta.Ro
 a, err := geta.New(tbl, geta.WithSchema[json.RawMessage]("object", "")) // the body: an object, not {}
 ```
 
-- Given `geta.Observe`'s `Match`, `App.Documented(m, status)` and `App.Conforms(m, status, header, body)` check a response against the document. `App.Types(method, template)` returns an operation's In and Out types. `Conforms` reports a non-JSON success body; it skips responses without their own schema (plain problem, raw body, upgrade, empty body).
+- Given `geta.Observe`'s `Match`, `App.Documented(m, status)` and `App.Conforms(m, status, header, body)` check a response against the document. `App.Types(method, template)` returns an operation's In and Out types. `Conforms` reports a non-JSON success body; it skips responses without their own schema (plain problem, raw body, upgrade, empty body). It holds a stream's events to the event type, which only a 3.2 document states.
 
 ### Other servers and HTTP/3
 

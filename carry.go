@@ -13,22 +13,21 @@ import (
 // a 500 (outPlan.setHeaders).
 //
 // A header value is a field-value (RFC 9110 §5.5): no control character but
-// a tab, and no whitespace at either end. A cookie value is what net/http's
-// Request.CookiesNamed returns: bytes %x20-7E but DQUOTE, ";", and "\".
+// a tab, and no whitespace at either end. A cookie has no carrier: its value
+// is percent-decoded (cookieValue), so it carries any text.
 //
 // Numbers, booleans, base64, and carriedFormats need no pattern. An enum
 // member the place cannot carry is refused; otherwise an enum needs none.
 // An author's pattern is kept, and the place's joins it in allOf.
+//
+// A path parameter is a whole segment, which is never empty: an empty
+// segment matches no template, so "" never reaches the operation. Its
+// schema gets minLength 1 in place of a pattern (segment).
 var carriers = map[string]impliedPattern{
 	"header": {
 		pattern: `^(?:[^\x00-\x20\x7F](?:[^\x00-\x08\x0A-\x1F\x7F]*[^\x00-\x20\x7F])?)?$`,
 		holds:   headerCarries,
 		why:     "is not a valid header field value",
-	},
-	"cookie": {
-		pattern: `^[\x20\x21\x23-\x3A\x3C-\x5B\x5D-\x7E]*$`,
-		holds:   cookieCarries,
-		why:     "is not a valid cookie value",
 	},
 }
 
@@ -37,7 +36,6 @@ var carriers = map[string]impliedPattern{
 // geta cannot read the application's grammar.
 var carriedFormats = map[string][]string{
 	"header": {"date-time", "date", "time", "duration", "ipv4", "ipv6", "uuid"},
-	"cookie": {"date-time", "date", "time", "duration", "ipv4", "ipv6", "uuid"},
 }
 
 // headerElement is what an element of a header list (a slice header) can
@@ -58,6 +56,9 @@ func carried(loc, name string, use *schema) (*schema, error) {
 // carriedAt is carried with errors naming what, for a value that is not a
 // parameter.
 func carriedAt(loc, what string, use *schema) (*schema, error) {
+	if loc == "path" {
+		return segment(what, use)
+	}
 	rule, ok := carriers[loc]
 	if !ok {
 		return use, nil
@@ -96,6 +97,48 @@ func carriedBy(loc, what string, use *schema, rule impliedPattern) (*schema, err
 	return s, nil
 }
 
+// segment returns use, the schema of a path parameter, restricted to what a
+// segment carries: a string or text-type schema gets minLength 1. It needs
+// none with a declared minLength of 1 or more, with an enum (whose members
+// are never empty: schema.set), or with a format geta checks whose shortest
+// string is not empty (formatLengths). A maxLength of 0, which admits only
+// "", is an error.
+func segment(what string, use *schema) (*schema, error) {
+	if use.Type != "string" || use.ContentEncoding != "" {
+		return use, nil
+	}
+	if use.MaxLength != nil && *use.MaxLength == 0 {
+		return nil, fmt.Errorf("%s: maxLength 0 admits only the empty string, and no path segment is empty", what)
+	}
+	if use.MinLength != nil && *use.MinLength > 0 || len(use.Enum) > 0 {
+		return use, nil
+	}
+	if l, ok := use.formatLength(); ok && l.shortest > 0 {
+		return use, nil
+	}
+	s := use.clone()
+	s.MinLength = new(1)
+	return s, nil
+}
+
+// listed returns use, the schema of a required list (a []T query or header
+// parameter, or form field), holding at least one value. An empty list is
+// sent as nothing: RFC 6570 expands it to no value (§2.3), and a form writes
+// no pair for it. geta reads that as absent, a missing required value, so
+// the document admits no empty list. A declared maxItems of 0, which admits
+// only the empty list, is an error.
+func listed(what string, use *schema) (*schema, error) {
+	if use.MaxItems != nil && *use.MaxItems == 0 {
+		return nil, fmt.Errorf("%s: maxItems 0 admits only the empty list, which is sent as no value; a required list holds at least one", what)
+	}
+	if use.MinItems != nil && *use.MinItems > 0 {
+		return use, nil
+	}
+	s := use.clone()
+	s.MinItems = new(1)
+	return s, nil
+}
+
 // headerCarries reports whether s matches the header pattern of carriers.
 // Bytes past ASCII are obs-text.
 func headerCarries(s string) bool {
@@ -118,14 +161,4 @@ func isOWS(b byte) bool { return b == ' ' || b == '\t' }
 // headerElementCarries reports whether s matches headerElement's pattern.
 func headerElementCarries(s string) bool {
 	return s != "" && !strings.Contains(s, ",") && headerCarries(s)
-}
-
-// cookieCarries reports whether s matches the cookie pattern of carriers.
-func cookieCarries(s string) bool {
-	for i := 0; i < len(s); i++ {
-		if b := s[i]; b < 0x20 || b > 0x7E || b == '"' || b == ';' || b == '\\' {
-			return false
-		}
-	}
-	return true
 }

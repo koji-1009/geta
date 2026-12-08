@@ -24,6 +24,7 @@ func init() {
 	vet.CheckInputType = checkInputType
 	vet.CheckInputField = checkInputField
 	vet.CheckDeepObjectField = checkDeepObjectField
+	vet.CheckDeepMembers = checkDeepMembers
 	vet.CheckFormField = checkFormField
 	vet.CheckEnvelopeField = checkEnvelopeField
 	vet.CheckEnvelopeMedia = checkEnvelopeMedia
@@ -240,10 +241,15 @@ func vetField(f reflect.StructField) vet.Field {
 	methods := v2Reads(t)
 	_, null := nullableOf(t)
 	_, deferred := deferredOf(t)
+	cv, cookie := cookieOf(t)
+	var cookieValue string
+	if cookie {
+		cookieValue = cv.String()
+	}
 	return vet.Field{Name: f.Name, Exported: f.IsExported(), Embedded: f.Anonymous, Tag: f.Tag,
 		Type: f.Type.String(), Pointer: f.Type.Kind() == reflect.Pointer, Struct: f.Type.Kind() == reflect.Struct,
 		Object:    t.Kind() == reflect.Struct,
-		Interface: f.Type.Kind() == reflect.Interface, Cookie: f.Type == cookieType,
+		Interface: f.Type.Kind() == reflect.Interface, Cookie: cookie, CookieValue: cookieValue,
 		Text: t.Implements(textMarshaler) || reflect.PointerTo(t).Implements(textMarshaler) ||
 			reflect.PointerTo(t).Implements(textUnmarshaler),
 		Methods: methods, Nullable: null, Deferred: deferred}
@@ -457,8 +463,29 @@ func checkInputField(f vet.Field, seen map[string]string) (walk bool, err error)
 		if err := paramCarried(loc, name, f.Tag.Get("schema"), f.Kind); err != nil {
 			return false, fmt.Errorf("%s: %w", f.Name, err)
 		}
+		if !f.Pointer {
+			if err := tagListed(fmt.Sprintf("%s parameter %q", loc, name), f.Tag.Get("schema"), f.Kind); err != nil {
+				return false, fmt.Errorf("%s: %w", f.Name, err)
+			}
+		}
 	}
 	return false, nil
+}
+
+// tagListed reports whether the schema tag of a required value of kind
+// admits a list of at least one value, when kind is a list (listed). A tag
+// checkTag refuses is left to it.
+func tagListed(what, tag, kind string) error {
+	base, _, err := kindSchema(kind)
+	if err != nil || base.Type != "array" {
+		return nil
+	}
+	use, err := parseConstraints(tag, base)
+	if err != nil {
+		return nil
+	}
+	_, err = listed(what, use)
+	return err
 }
 
 // deepKeys refuses a query parameter that overlaps a deepObject's keys: a
@@ -515,6 +542,18 @@ func checkDeepObjectField(f vet.Field, seen map[string]string) (walk bool, err e
 		}
 	}
 	return false, nil
+}
+
+// checkDeepMembers reports whether geta.New accepts deepObject name, of
+// members members: one with no member is refused. Its one value is the
+// empty object, which is sent as no key, so it would never carry a value:
+// a required one always missing, an optional one always nil. It applies
+// geta.New's rule.
+func checkDeepMembers(name string, members int) error {
+	if members == 0 {
+		return fmt.Errorf("deepObject %q has no member; an empty object is sent as no key, so it never carries a value", name)
+	}
+	return nil
 }
 
 // deepMember reports whether a deepObject member may have type typ of kind,
@@ -650,7 +689,7 @@ func checkFormField(f vet.Field, multipart bool, seen map[string]string) (walk b
 		return false, err
 	}
 	if f.Kind != "" {
-		if err := formType(name, multipart, strings.TrimPrefix(f.Type, "*"), f.Kind, f.Tag.Get("schema")); err != nil {
+		if err := formType(name, multipart, f.Pointer, strings.TrimPrefix(f.Type, "*"), f.Kind, f.Tag.Get("schema")); err != nil {
 			return false, fmt.Errorf("%s: %w", f.Name, err)
 		}
 	}
@@ -658,8 +697,9 @@ func checkFormField(f vet.Field, multipart bool, seen map[string]string) (walk b
 }
 
 // formType reports whether form field name may have type typ of kind with
-// schema tag tag.
-func formType(name string, multipart bool, typ, kind, tag string) error {
+// schema tag tag; optional reports a pointer. A required list must admit at
+// least one value (listed).
+func formType(name string, multipart, optional bool, typ, kind, tag string) error {
 	switch {
 	case kind == fileKind || kind == "[]"+fileKind:
 		if !multipart {
@@ -674,6 +714,9 @@ func formType(name string, multipart bool, typ, kind, tag string) error {
 	case scalarKind(kind), strings.HasPrefix(kind, "[]") && scalarKind(kind[2:]):
 	default:
 		return fmt.Errorf("form field %q has unsupported type %s", name, typ)
+	}
+	if !optional {
+		return tagListed(fmt.Sprintf("form field %q", name), tag, kind)
 	}
 	return nil
 }
@@ -754,8 +797,8 @@ func checkEnvelopeField(f vet.Field, seen map[string]bool) error {
 			}
 		}
 	case isC:
-		if !f.Cookie {
-			return fmt.Errorf("%s: a cookie field has type *http.Cookie, not %s", f.Name, f.Type)
+		if !f.Cookie || !f.Pointer {
+			return cookieFieldType(f.Name, f.Type)
 		}
 		if ck == "" || seen["c "+ck] {
 			return fmt.Errorf("%s: empty or repeated cookie name %q", f.Name, ck)
@@ -763,13 +806,19 @@ func checkEnvelopeField(f vet.Field, seen map[string]bool) error {
 		if !validCookieName(ck) {
 			return fmt.Errorf("%s: %q is not a valid cookie name", f.Name, ck)
 		}
-		if schema {
-			return fmt.Errorf("%s: a cookie field takes no schema tag", f.Name)
+		// geta writes the Value the handler sets; nothing is ever defaulted.
+		if declaresDefault(f.Tag.Get("schema")) {
+			return fmt.Errorf("%s: an output cookie takes no default", f.Name)
 		}
 		if _, doc := f.Tag.Lookup("doc"); doc {
 			return fmt.Errorf("%s: a cookie field takes no doc tag", f.Name)
 		}
 		seen["c "+ck] = true
+		if f.CookieKind != "" {
+			if err := cookieValueType(ck, f.CookieValue, f.CookieKind); err != nil {
+				return fmt.Errorf("%s: %w", f.Name, err)
+			}
+		}
 	case isB:
 		raw := b != "json"
 		if raw && !strings.Contains(b, "/") {
@@ -1195,6 +1244,16 @@ func statusDeclared(status int, statuses []int) error {
 func headerType(name, typ, kind string) error {
 	if !scalarKind(kind) {
 		return fmt.Errorf("header %q has unsupported type %s", name, typ)
+	}
+	return nil
+}
+
+// cookieValueType reports whether an output cookie's Value may have type typ
+// of kind: a type a cookie parameter takes (paramType), since one reads it
+// back.
+func cookieValueType(name, typ, kind string) error {
+	if !scalarKind(kind) {
+		return fmt.Errorf("cookie %q has unsupported type %s; a cookie parameter of that type could not read it back", name, typ)
 	}
 	return nil
 }

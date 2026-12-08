@@ -18,7 +18,9 @@ import (
 type OpenAPIVersion string
 
 const (
-	// OpenAPI31 is OpenAPI 3.1.0, the default.
+	// OpenAPI31 is OpenAPI 3.1.0, the default. Where 3.1 cannot state what
+	// geta does, the document states only what holds: an event stream as its
+	// media type alone, with no schema.
 	OpenAPI31 OpenAPIVersion = "3.1.0"
 	// OpenAPI32 is OpenAPI 3.2.0. The document adds what 3.2 can state: an
 	// event stream ([Stream]) described per event with itemSchema, a summary
@@ -423,8 +425,15 @@ func (c *compiledOp) document(lim *Limits, split map[string]bool) map[string]any
 		if p.deep != nil {
 			// name[member]=value per member, closed as a form is.
 			param["style"], param["explode"] = "deepObject", true
-			param["schema"] = p.deep.document(lim, split)
+			s := p.deep.document(lim, split)
+			if p.use.MinProperties != nil {
+				s["minProperties"] = *p.use.MinProperties
+			}
+			param["schema"] = s
 		}
+		// A cookie parameter states no style: the default for a cookie, form,
+		// percent-encodes a primitive value, and geta decodes it (cookieValue),
+		// in 3.1 and 3.2 alike.
 		params = append(params, param)
 	}
 	// The precondition fields geta, or geta.ETag, evaluates where the input
@@ -919,10 +928,15 @@ func (c *compiledOp) success(status int) map[string]any {
 			}
 			if c.app.features.cookieSchema {
 				// One optional Set-Cookie line per cookie; middleware may set
-				// others.
+				// others. A property is the line after "name=": the encoded
+				// value and its attributes (3.2 §4.21.3: "lang": "en-US;
+				// Expires=..."; escaping is applied before the schema), so
+				// it is a string, not the Cookie[T] value's schema, which
+				// setCookie checks on each write. 3.1 states no schema per
+				// cookie.
 				props := map[string]any{}
-				for _, n := range names {
-					props[n] = map[string]any{"type": "string"}
+				for _, ck := range p.cookies {
+					props[ck.name] = map[string]any{"type": "string"}
 				}
 				setCookie["schema"] = map[string]any{"type": "object", "properties": props}
 				setCookie["style"] = "simple"

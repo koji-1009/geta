@@ -63,7 +63,7 @@ type EmbeddedDoc struct {
 }
 
 type CookieDoc struct {
-	C    *http.Cookie `+"`cookie:\"c\" doc:\"a cookie\"`"+`
+	C    *geta.Cookie[string] `+"`cookie:\"c\" doc:\"a cookie\"`"+`
 	Body Out          `+"`body:\"json\"`"+`
 }
 

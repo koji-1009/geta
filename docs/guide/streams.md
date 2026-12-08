@@ -12,6 +12,7 @@ func (h Handler) Get(ctx context.Context, _ *struct{}) (*geta.Stream[Event], err
 
 - `Events` is an `iter.Seq[T]`; each value is one SSE event with JSON data. `EventName() string` / `EventID() string` on `T` set `event:` / `id:`. The source must stop when `ctx` ends.
 - Status 200; `X-Accel-Buffering: no`; HEAD gets headers only.
+- Documented as `text/event-stream`. 3.2 describes each event (`itemSchema`: `data` a string whose `contentSchema` is `T`; `event`/`id` required when `T` names/identifies every event). 3.1 has no schema per event, and a `schema` would describe the whole content as one `T`, so it states the media type alone (`"text/event-stream": {}`); `T` is then a component only where something else names it.
 - A name or id that would split the event, or an unencodable event (NaN, required sealed value nil): not sent, defect logged, stream ended. A zero stream is a defect. A panicking source is logged and aborts its connection.
 - `KeepAlive` sends a comment, not extending `MaxIdle`. Each event restarts both. `MaxLifetime` holds despite activity.
 - Compress and ETag pass streams uncoded and untagged (a set tag is sent as the identity form's). Streams hold no concurrency slot, ignore `Timeout`, end when the server drains.

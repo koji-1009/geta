@@ -23,7 +23,7 @@ type EventStream struct {
 	r        *bufio.Reader
 	// Comments counts the comment lines (keep-alives) read so far.
 	Comments int
-	// conforms checks one raw event against the document.
+	// conforms checks one raw event against the event type (App.Conforms).
 	conforms func(raw []byte)
 	err      error // what ended the stream, if not its end
 }
@@ -76,7 +76,8 @@ func (c *Client) Stream(path string) *EventStream {
 
 // Next reads the next event. It reports false when the stream has ended, or
 // was cut off; [EventStream.Err] tells the two apart. An event whose data
-// does not match the document's schema fails the test.
+// does not match the event type's schema, which an OpenAPI 3.2 document
+// states for each event, fails the test.
 func (s *EventStream) Next() (Event, bool) {
 	if s.r == nil {
 		return Event{}, false

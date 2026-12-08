@@ -202,16 +202,13 @@ func fzFilterValues(f fzFilter) url.Values {
 	return v
 }
 
-var (
-	fzJSONInt  = regexp.MustCompile(`^-?(0|[1-9][0-9]*)$`)
-	fzUnsigned = regexp.MustCompile(`^(0|[1-9][0-9]*)$`)
-	fzLower    = regexp.MustCompile(`^[a-z]*$`)
-)
+var fzLower = regexp.MustCompile(`^[a-z]*$`)
 
 // fzValid reports, of the parameters whose constraints are simple to state,
-// whether vals holds a value each takes, judged apart from geta: a JSON
-// integer in range, a boolean, a string's length in code points and its
-// pattern, an enum, and a slice's length and its elements' lengths.
+// whether vals holds a value each takes, judged apart from geta: an integer
+// in range (a JSON number with no fractional part, refInt), a boolean, a
+// string's length in code points and its pattern, an enum, and a slice's
+// length and its elements' lengths.
 func fzValid(vals url.Values) map[string]bool {
 	one := func(name string, ok func(string) bool) bool {
 		vs, present := vals[name]
@@ -224,12 +221,12 @@ func fzValid(vals url.Values) map[string]bool {
 	}
 	return map[string]bool{
 		"i": one("i", func(s string) bool {
-			n, err := strconv.ParseInt(s, 10, 64)
-			return fzJSONInt.MatchString(s) && err == nil && n >= -5 && n <= 500
+			n, _, ok := refInt(s, 16, false)
+			return ok && n >= -5 && n <= 500
 		}),
 		"u": one("u", func(s string) bool {
-			n, err := strconv.ParseUint(s, 10, 64)
-			return fzUnsigned.MatchString(s) && err == nil && n < 200
+			_, n, ok := refInt(s, 8, true)
+			return ok && n < 200
 		}),
 		"b": one("b", func(s string) bool { return s == "true" || s == "false" }),
 		"s": one("s", func(s string) bool {
@@ -312,6 +309,9 @@ var fzQuerySeeds = []string{
 	"r=a&filter[min][x]=1", "r=a&filter[bogus]=1", "r=a&filter[min]=1&filter[min]=2", "r=a&filter[]=1&filter[status]=gone",
 	"%zz", "r=a;i=1", "=x&r=a", "r=a&&", "&=&r=+", "r=%e3%81%82", "r=a&s=%00", "r=a&i=1&i=2", "r=a&p=NaN",
 	"r=a&id=123E4567-E89B-12D3-A456-426614174000", "limit=3&mode=a&n=1.5&n=2", "r=a&filter[min]=-1&filter[q]=abcdef",
+	// Integers with a fraction or an exponent, at the bounds.
+	"r=a&i=5e2&u=1.99e2&filter[min]=0.0", "r=a&i=-5.0&u=-0", "r=a&i=5.01e2&u=2e2", "r=a&i=7.5&u=1e-1&filter[min]=-0.5",
+	"r=a&i=1e1000000000&u=0e999999999", "r=a&i=-0e-1000000000&filter[min]=1e-1000000000",
 }
 
 // fzCut cuts s to its first n bytes. A fuzz target cuts its input to the
@@ -486,14 +486,14 @@ func fzMemberPath(name string) string {
 
 // FuzzFormBody sends an arbitrary form body, with a declared length or
 // none, to an input whose form holds every kind of field. A body past
-// MaxBodyBytes is a 413, an empty one a missing body, one net/url cannot
-// parse one violation at $; any other is a 200 or a 400 whose violations
-// are at the fields a check apart from geta finds invalid and at each name
-// the form does not hold. What a 200 binds, sent again as the form it is
-// written as, binds the same values, or, values of p that one float32
-// holds, is refused as repeating them. And a form field binds as a query
-// parameter does: the same text sent as the query of the same fields binds
-// the same values or is refused with the same violations.
+// MaxBodyBytes is a 413, one net/url cannot parse one violation at $; any
+// other, the empty form of zero bytes included, is a 200 or a 400 whose
+// violations are at the fields a check apart from geta finds invalid and at
+// each name the form does not hold. What a 200 binds, sent again as the
+// form it is written as, binds the same values, or, values of p that one
+// float32 holds, is refused as repeating them. And a form field binds as a
+// query parameter does: the same text sent as the query of the same fields
+// binds the same values or is refused with the same violations.
 //
 // The limits are fzQueryLimits, and a body limit within fzQueryMax; a body
 // is cut to twice the body limit (fzCut), a 413 as one just past the limit
@@ -538,11 +538,6 @@ func FuzzFormBody(f *testing.F) {
 			return
 		case p != nil && p.Status == http.StatusRequestEntityTooLarge:
 			t.Fatalf("%d bytes within the limit: 413", len(body))
-		case body == "":
-			if p == nil || !slices.Equal(fzListed(p, ""), []string{"$: missing required request body"}) {
-				t.Fatalf("no body: %+v", p)
-			}
-			return
 		}
 		vals, perr := url.ParseQuery(body)
 		if perr != nil {
@@ -622,7 +617,8 @@ func FuzzDeepObjectAgreesWithForm(f *testing.F) {
 	const fzMembersMax = 160
 	for _, s := range []string{"min=1&since=2026-05-01", "status=closed", "min=-1&q=abcdef", "bogus=1", "min=1&min=2",
 		"status=gone", "min][x=1", "=1", "since=2026-02-30", "min=007", "q=%ff", "%ff=1", "status=", "min=1e2", "q=+",
-		"since=2026-02-28&status=open&q=abcde&min=0", "]=1", "[=1&[]=2"} {
+		"since=2026-02-28&status=open&q=abcde&min=0", "]=1", "[=1&[]=2", "min=1.0", "min=-0", "min=-1e0", "min=2.5",
+		"min=1e1000000000"} {
 		f.Add(s)
 	}
 	check := fzDeepObjectAgreesWithForm(f)
@@ -954,6 +950,10 @@ func FuzzMultipartParts(f *testing.F) {
 	f.Add("t", "1", "a", uint8(1), []byte("data"), "a", "b", uint8(1), uint16(100), uint8(fzTruncate), uint16(300))
 	f.Add("t", "1", "a", uint8(1), []byte("data"), "a", "b", uint8(1), uint16(100), uint8(fzTwoAvatars|fzNoTitle), uint16(0))
 	f.Add("t", "1", "a", uint8(1), []byte("data"), "/", "b", uint8(1), uint16(100), uint8(fzNoAvatar), uint16(0))
+	f.Add("t", "-1.28e2", "a", uint8(1), []byte("data"), "a", "b", uint8(0), uint16(0), uint8(0), uint16(0))
+	f.Add("t", "1.27e2", "a", uint8(1), []byte("data"), "a", "b", uint8(0), uint16(0), uint8(0), uint16(0))
+	f.Add("t", "1.28e2", "a", uint8(1), []byte("data"), "a", "b", uint8(0), uint16(0), uint8(0), uint16(0))
+	f.Add("t", "7.5", "a", uint8(1), []byte("data"), "a", "b", uint8(0), uint16(0), uint8(0), uint16(0))
 	check := fzTempDir(f)
 	var got *fzReceived
 	a := fzUploadApp(f, &got, fzUploadMax)
@@ -1056,9 +1056,9 @@ func FuzzMultipartParts(f *testing.F) {
 		case bytes.Contains(avatar, delimiter) || strings.Contains(title+count+tag, "--"+boundary):
 			return // content that holds the delimiter is another body
 		}
-		n, err := strconv.ParseInt(count, 10, 8)
+		n, _, countOK := refInt(count, 8, false)
 		valid := flags&fzNoTitle == 0 && utf8.ValidString(title) && utf8.RuneCountInString(title) <= 16 &&
-			(flags&fzNoCount != 0 || fzJSONInt.MatchString(count) && err == nil) &&
+			(flags&fzNoCount != 0 || countOK) &&
 			ntags <= 3 && (ntags == 0 || utf8.ValidString(tag)) &&
 			avatars == 1 && nextra <= 2 && flags&(fzUnknownPart|fzNamelessPart) == 0
 		switch {
@@ -1135,7 +1135,8 @@ func FuzzConformsHeaderAgreesWithRequest(f *testing.F) {
 	for _, s := range []string{"1", "0", "3600", "3601", "-1", "007", "+7", "1.5", "1e2", "soon", "", " 1", "1 ", "1\t",
 		"4294967295", "4294967296", "true", "false", "TRUE", "2026-10-04T00:00:00Z", "2026-10-04t00:00:00z",
 		"1998-12-31T23:59:60Z", "2026-02-30T00:00:00Z", "2026-10-04T00:00:00+24:00", "2026-10-04T00:00:00,5Z",
-		"burst", "steady", "wild", "abc", "abcdefghi", "a\x00", "a\r\nb", "\xff", "é", "a b", "x\t"} {
+		"burst", "steady", "wild", "abc", "abcdefghi", "a\x00", "a\r\nb", "\xff", "é", "a b", "x\t",
+		"1.0", "3.6e3", "3.601e3", "-0", "-0.0", "4.294967295e9", "4294967296.0", "1e1000000000", "0e999999999"} {
 		f.Add(s)
 	}
 	m := geta.Use(noop).Answers(http.StatusTooManyRequests, "Limited")

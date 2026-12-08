@@ -16,28 +16,28 @@ import sys
 import httpx
 from geta_booking_example_client import AuthenticatedClient, Client
 from geta_booking_example_client.api.default import (
-    get_bookings_booking,
-    get_bookings_booking_history,
+    get_bookings_by_booking,
+    get_bookings_by_booking_history,
     get_health,
     get_me,
     get_rooms,
-    get_rooms_room,
-    get_rooms_room_bookings,
-    post_bookings_booking_changes,
+    get_rooms_by_room,
+    get_rooms_by_room_bookings,
+    post_bookings_by_booking_changes,
     post_rooms,
-    post_rooms_room_bookings,
+    post_rooms_by_room_bookings,
 )
 from geta_booking_example_client.models import (
     Booking,
     BookingStatus,
     Cancel,
     Entry,
+    GetaProblem,
     GetRoomsFloor,
     History,
     NewBooking,
     NewRoom,
     NewRoomFloor,
-    Problem,
     Rename,
     Reschedule,
     Room,
@@ -67,7 +67,7 @@ def main():
     h = get_health.sync(client=public)
     expect(h is not None and h.status == "ok", "health is public")
     r = get_rooms.sync_detailed(client=public)
-    expect(r.status_code == 401 and isinstance(r.parsed, Problem) and r.headers["www-authenticate"] == "Bearer",
+    expect(r.status_code == 401 and isinstance(r.parsed, GetaProblem) and r.headers["www-authenticate"] == "Bearer",
            "no token is a documented 401 with a bare challenge")
 
     me = get_me.sync(client=desk)
@@ -82,9 +82,9 @@ def main():
            "create a room: 201, Location, uuid id")
     room = r.parsed
     expect(room.hourly_rate == "2400.00" and room.panel == "192.0.2.20", "Money and ipv4 round-trip as strings")
-    expect(isinstance(get_rooms_room.sync(room.id, client=viewer), Room), "fetch the room by its uuid")
+    expect(isinstance(get_rooms_by_room.sync(room.id, client=viewer), Room), "fetch the room by its uuid")
     r = post_rooms.sync_detailed(client=desk, body=NewRoom(name="X", capacity=1, opens="08:00:00Z", closes="09:00:00Z", hourly_rate="12.5"))
-    expect(r.status_code == 400 and isinstance(r.parsed, Problem), "Money's declared pattern is a documented 400")
+    expect(r.status_code == 400 and isinstance(r.parsed, GetaProblem), "Money's declared pattern is a documented 400")
     expect(room.floor == 1 and room.features == [], "a floor left out is its default, features none")
 
     # A repeated parameter, an integer enum, and a parameter with a default.
@@ -96,47 +96,49 @@ def main():
     lst = get_rooms.sync(client=viewer, feature=["projector", "video"], floor=GetRoomsFloor.VALUE_2, limit=5)
     expect([x.name for x in lst.items] == ["Kaede"], "list rooms by repeated feature and floor")
     r = get_rooms.sync_detailed(client=viewer, limit=500)
-    expect(r.status_code == 400 and isinstance(r.parsed, Problem), "a limit past its maximum is a documented 400")
+    expect(r.status_code == 400 and isinstance(r.parsed, GetaProblem), "a limit past its maximum is a documented 400")
 
     day = datetime.date(2026, 10, 7)
     nb = NewBooking(title="Review", date=day, start="10:00:00Z", length="PT1H", organizer="ada@example.com", attendees=["bo@example.com"])
-    r = post_rooms_room_bookings.sync_detailed(room.id, client=desk, body=nb)
+    r = post_rooms_by_room_bookings.sync_detailed(room.id, client=desk, body=nb)
     expect(r.status_code == 201 and isinstance(r.parsed, Booking) and r.parsed.price == "2400.00" and r.parsed.status == BookingStatus.CONFIRMED,
            "book: date, time, duration, email, priced by the room")
     b, tag = r.parsed, r.headers["etag"]
-    r = post_rooms_room_bookings.sync_detailed(room.id, client=desk, body=nb)
+    r = post_rooms_by_room_bookings.sync_detailed(room.id, client=desk, body=nb)
     expect(r.status_code == 409 and r.parsed.type_ == "/problems/overlap", "an overlap is a documented 409 with its problem type")
     late = NewBooking(title="Late", date=day, start="17:30:00Z", length="PT1H", organizer="ada@example.com")
-    r = post_rooms_room_bookings.sync_detailed(room.id, client=desk, body=late)
+    r = post_rooms_by_room_bookings.sync_detailed(room.id, client=desk, body=late)
     expect(r.status_code == 422 and r.parsed.type_ == "/problems/outside-hours", "outside the hours is a documented 422 with its type")
     bad = NewBooking(title="T", date=day, start="12:00:00Z", length="PT1H", organizer="not-an-address")
-    r = post_rooms_room_bookings.sync_detailed(room.id, client=desk, body=bad)
+    r = post_rooms_by_room_bookings.sync_detailed(room.id, client=desk, body=bad)
     expect(r.status_code == 400, "the application's email format is a documented 400")
 
-    lst = get_rooms_room_bookings.sync(room.id, client=viewer, date=day)
+    lst = get_rooms_by_room_bookings.sync(room.id, client=viewer, date=day)
     expect(len(lst.items) == 1 and lst.items[0].id == b.id, "list a day's bookings by a date query")
 
-    r = get_bookings_booking.sync_detailed(b.id, client=viewer, if_none_match=tag)
+    r = get_bookings_by_booking.sync_detailed(b.id, client=viewer, if_none_match=tag)
     expect(r.status_code == 304, "a fetch holding the current tag is a documented 304")
 
-    r = post_bookings_booking_changes.sync_detailed(b.id, client=desk, body=Rename(kind="rename", title="Design review"))
-    expect(r.status_code == 428, "a change without If-Match is a documented 428")
-    r = post_bookings_booking_changes.sync_detailed(b.id, client=desk, body=Rename(kind="rename", title="Design review"), if_match=tag)
+    # The document requires If-Match, so the generated client always sends it.
+    r = desk.get_httpx_client().post("/bookings/" + str(b.id) + "/changes", json={"kind": "rename", "title": "Design review"})
+    expect(r.status_code == 428 and r.headers["content-type"] == "application/problem+json",
+           "a change without If-Match is a 428 problem")
+    r = post_bookings_by_booking_changes.sync_detailed(b.id, client=desk, body=Rename(kind="rename", title="Design review"), if_match=tag)
     expect(r.status_code == 200 and r.parsed.title == "Design review", "rename with the tag held")
     stale, tag = tag, r.headers["etag"]
-    r = post_bookings_booking_changes.sync_detailed(b.id, client=desk, body=Cancel(kind="cancel", reason="x"), if_match=stale)
+    r = post_bookings_by_booking_changes.sync_detailed(b.id, client=desk, body=Cancel(kind="cancel", reason="x"), if_match=stale)
     expect(r.status_code == 412, "a change against a stale tag is a documented 412")
-    r = post_bookings_booking_changes.sync_detailed(b.id, client=desk, if_match=tag,
+    r = post_bookings_by_booking_changes.sync_detailed(b.id, client=desk, if_match=tag,
                                                     body=Reschedule(kind="reschedule", date=day, start="11:00:00Z", length="PT30M"))
     expect(r.status_code == 200 and r.parsed.start == "11:00:00Z" and r.parsed.price == "1200.00", "reschedule and reprice")
     tag = r.headers["etag"]
-    r = post_bookings_booking_changes.sync_detailed(b.id, client=desk, body=Cancel(kind="cancel", reason="moved online"), if_match=tag)
+    r = post_bookings_by_booking_changes.sync_detailed(b.id, client=desk, body=Cancel(kind="cancel", reason="moved online"), if_match=tag)
     expect(r.status_code == 200 and r.parsed.status == BookingStatus.CANCELLED and r.parsed.cancel_reason == "moved online", "cancel")
     tag = r.headers["etag"]
-    r = post_bookings_booking_changes.sync_detailed(b.id, client=desk, body=Rename(kind="rename", title="x"), if_match=tag)
+    r = post_bookings_by_booking_changes.sync_detailed(b.id, client=desk, body=Rename(kind="rename", title="x"), if_match=tag)
     expect(r.status_code == 409 and r.parsed.type_ == "/problems/cancelled", "a cancelled booking takes no change: a documented 409")
 
-    hist = get_bookings_booking_history.sync(b.id, client=viewer)
+    hist = get_bookings_by_booking_history.sync(b.id, client=viewer)
     expect(isinstance(hist, History) and [type(e.change).__name__ for e in hist.items] == ["Rename", "Reschedule", "Cancel"],
            "the history decodes each change into its variant")
     expect(all(isinstance(e, Entry) and e.by == "frontdesk" and e.at.tzinfo is not None for e in hist.items), "date-time and subject per entry")

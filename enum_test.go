@@ -56,8 +56,11 @@ func TestNumberEnumsAreCheckedExactly(t *testing.T) {
 		{"level=-1", "443", `{"code":9007199254740993,"ratio":1.50,"small":0.1}`, 200},
 		{"level=2", "", `{"code":5,"ratio":10.0}`, 200},
 		{"level=2", "", `{"code":5,"ratio":1e1}`, 200},
+		{"level=2.0", "", `{"code":5.0}`, 200},
+		{"level=2e0", "443.0", `{"code":9007199254740993.0}`, 200},
 		{"level=4", "", `{"code":5}`, 400},
-		{"level=2.0", "", `{"code":5}`, 400},
+		{"level=2.5", "", `{"code":5}`, 400},
+		{"level=2", "", `{"code":9007199254740992.0}`, 400},
 		{"level=2", "8080", `{"code":5}`, 400},
 		{"level=2", "", `{"code":9007199254740992}`, 400},
 		{"level=2", "", `{"code":5,"ratio":0.50000000000000001}`, 400},
@@ -103,8 +106,8 @@ func TestNumberEnumMistakesAreRefused(t *testing.T) {
 	for _, c := range []struct {
 		tag, kind, want string
 	}{
-		{"enum=1.0", "int", `member "1.0" is not an integer`},
-		{"enum=1e2", "int", `member "1e2" is not an integer`},
+		{"enum=1.0", "int", `member "1.0" is not an integer literal`},
+		{"enum=1e2", "int", `member "1e2" is not an integer literal`},
 		{"enum=x", "float64", `member "x" is not a JSON number`},
 		{"enum=01", "int", `member "01" is not a JSON number`},
 		{"enum=+1", "int", `member "+1" is not a JSON number`},
@@ -124,7 +127,7 @@ func TestNumberEnumMistakesAreRefused(t *testing.T) {
 	}
 	for _, c := range []struct{ tag, kind string }{
 		{"enum=-1|0|1", "int8"}, {"enum=18446744073709551615", "uint64"}, {"enum=0.1|2.5", "float32"},
-		{"enum=1|2,minimum=1", "int"}, {"enum=0.5|-0", "float64"},
+		{"enum=1|2,minimum=1", "int"}, {"enum=0.5|-0", "float64"}, {"enum=-0|1", "uint"},
 	} {
 		if err := vet.CheckSchemaTag(c.tag, c.kind); err != nil {
 			t.Errorf("%s on %s: %v", c.tag, c.kind, err)

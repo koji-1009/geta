@@ -74,8 +74,18 @@ func (r *registry) deepPlan(f reflect.StructField, name string, index []int, t r
 	if err := r.formFields(p); err != nil {
 		return paramPlan{}, err
 	}
-	return paramPlan{in: "query", name: name, index: index, optional: optional, desc: f.Tag.Get("doc"),
-		use: &schema{Type: "object", Deprecated: s.Deprecated}, deep: p}, nil
+	// getavet applies the same rule (checkDeepMembers).
+	if err := checkDeepMembers(name, len(p.fields)); err != nil {
+		return paramPlan{}, err
+	}
+	use := &schema{Type: "object", Deprecated: s.Deprecated}
+	// An empty object has no member to send, so it is sent as no key, which
+	// geta reads as absent: a required one whose members are all optional
+	// (a pointer or a default) holds one.
+	if !optional && !slices.ContainsFunc(p.fields, func(ff formField) bool { return !ff.pp.optional && ff.pp.use.Default == nil }) {
+		use.MinProperties = new(1)
+	}
+	return paramPlan{in: "query", name: name, index: index, optional: optional, desc: f.Tag.Get("doc"), use: use, deep: p}, nil
 }
 
 // deepObject is the encoding of a deepObject query parameter's plan.
@@ -171,7 +181,7 @@ func (r *registry) formField(p *formPlan, f reflect.StructField, name string, in
 		if slice {
 			kind = "[]" + fileKind
 		}
-		if err := formType(name, multipart, t.String(), kind, tag); err != nil {
+		if err := formType(name, multipart, optional, t.String(), kind, tag); err != nil {
 			return formField{}, err
 		}
 		base := fileSchema()
@@ -182,6 +192,12 @@ func (r *registry) formField(p *formPlan, f reflect.StructField, name string, in
 		if err != nil {
 			return formField{}, err
 		}
+		// getavet applies the same rule (checkFormField).
+		if slice && !optional {
+			if use, err = listed(fmt.Sprintf("form field %q", name), use); err != nil {
+				return formField{}, err
+			}
+		}
 		pp.use = use
 		return formField{name: name, pp: pp, file: true, slice: slice}, nil
 	}
@@ -189,7 +205,7 @@ func (r *registry) formField(p *formPlan, f reflect.StructField, name string, in
 	if err != nil {
 		return formField{}, err
 	}
-	if err := formType(name, multipart, t.String(), vetKind(c), tag); err != nil {
+	if err := formType(name, multipart, optional, t.String(), vetKind(c), tag); err != nil {
 		return formField{}, err
 	}
 	if p.enc == deepObject {
@@ -199,6 +215,11 @@ func (r *registry) formField(p *formPlan, f reflect.StructField, name string, in
 	}
 	if pp.use, err = r.constrain(tag, c.use()); err != nil {
 		return formField{}, err
+	}
+	if c.kind == kSlice && !optional {
+		if pp.use, err = listed(fmt.Sprintf("form field %q", name), pp.use); err != nil {
+			return formField{}, err
+		}
 	}
 	if err := pp.use.checkValues(c); err != nil {
 		return formField{}, err
@@ -246,9 +267,11 @@ type formValues struct {
 }
 
 // bind reads the body and fills dst. Content in a content coding or of
-// another media type is a 415, judged as for a JSON body. tmp lists the
-// temporary files for the caller to remove after the handler returns; on
-// failure, bind has removed them.
+// another media type is a 415, judged as for a JSON body. Zero bytes are the
+// empty form where they are the form's empty representation
+// (emptyRepresentation), and no body otherwise. tmp lists the temporary
+// files for the caller to remove after the handler returns; on failure, bind
+// has removed them.
 func (p *formPlan) bind(w http.ResponseWriter, r *http.Request, dst reflect.Value, limits Limits) (be *bindError, tmp []string) {
 	ct := r.Header.Get("Content-Type")
 	mt, params, ctErr := mime.ParseMediaType(ct)
@@ -273,14 +296,21 @@ func (p *formPlan) bind(w http.ResponseWriter, r *http.Request, dst reflect.Valu
 		}
 	}
 	body := &errKeeper{r: http.MaxBytesReader(w, r.Body, limits.MaxBodyBytes)}
-	// Otherwise peek one byte to tell an absent body from content, and judge
-	// it before reading the rest.
+	// Otherwise peek one byte to tell zero bytes from content, and judge
+	// content before reading the rest.
 	br := bufio.NewReader(body)
 	if _, err := br.Peek(1); err != nil {
-		if err == io.EOF {
+		switch {
+		case err != io.EOF:
+			return readFailure(err, limits), nil
+		case p.enc == "multipart" || !emptyRepresentation(r, p.mediaType()):
+			// Zero bytes are no multipart body (RFC 2046 §5.1.1), and no form
+			// unless labeled one: no body.
 			return p.absent(), nil
 		}
-		return readFailure(err, limits), nil
+		// Zero bytes labeled the form are the empty form, which an HTML form
+		// of no fields submits (WHATWG URL's parser reads an empty list):
+		// read below as any form is.
 	}
 	if n <= 0 {
 		if be := judge(); be != nil {
@@ -617,7 +647,8 @@ func (ff *formField) bindFiles(d *decoder, fs []File, n int, dst reflect.Value) 
 	target.Set(reflect.ValueOf(fs[0]))
 }
 
-// absent handles an empty form body, which only an optional field accepts.
+// absent handles a request that sent no body, which only an optional body
+// field accepts.
 func (p *formPlan) absent() *bindError {
 	if !p.optional {
 		return bodyViolation("$", "missing required request body")

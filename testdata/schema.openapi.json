@@ -652,6 +652,7 @@
             "required": true,
             "schema": {
               "additionalProperties": false,
+              "minProperties": 1,
               "properties": {
                 "cursor": {
                   "maxLength": 16,
@@ -1368,11 +1369,6 @@
             "name": "lang",
             "required": false,
             "schema": {
-              "allOf": [
-                {
-                  "pattern": "^[\\x20\\x21\\x23-\\x3A\\x3C-\\x5B\\x5D-\\x7E]*$"
-                }
-              ],
               "default": "en",
               "maxLength": 4096,
               "pattern": "^[a-z]{2}$",

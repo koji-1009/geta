@@ -502,8 +502,13 @@ func TestIntegerRangeAndForm(t *testing.T) {
 	want(t, check[int8](t, "", "128"), "$: 128 is out of range for int8")
 	want(t, check[int64](t, "", "9223372036854775808"), "$: 9223372036854775808 is out of range for int64")
 	want(t, check[uint](t, "", "-1"), "$: -1 is out of range for uint")
-	// 1.0 is a number on the wire, not an integer.
-	want(t, check[int](t, "minimum=10", "5.0"), "$: expected integer, got number")
+	// 5.0 has no fractional part, so it is the integer 5, as JSON Schema
+	// counts integers; 5.5 is no integer.
+	want(t, check[int](t, "minimum=10", "5.0"), "$: 5.0 is less than minimum 10")
+	want(t, check[int](t, "minimum=10", "5.5"), "$: expected integer, got number")
+	want(t, check[int8](t, "", "1.28e2"), "$: 1.28e2 is out of range for int8")
+	want(t, check[uint](t, "", "-1e0"), "$: -1e0 is out of range for uint")
+	want(t, check[uint](t, "", "-0"))
 	want(t, check[float64](t, "", "1"))
 }
 

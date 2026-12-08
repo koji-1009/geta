@@ -129,6 +129,11 @@ type decoder struct {
 	// written is set when checking a response (Conforms); the pattern
 	// ceiling does not apply.
 	written bool
+	// literals is set when check takes an integer that encoding/json/v2
+	// refuses (v2Integer: 1.0, 1e2, or -0 for an unsigned type) where v2
+	// reads the integer by its kind (codec.direct): the reference path writes
+	// such integers as literals before v2 reads the body (integerLiterals).
+	literals bool
 	// hashes holds the hashes of the values uniqueItems compares
 	// (duplicate), made at the first such array.
 	hashes *hashMemo
@@ -436,7 +441,11 @@ func (d *decoder) checkAt(c *codec, s *schema, v any, at vpath) {
 	}
 	want := s.Type
 	got := jsonType(v)
-	if got != want && !(want == "number" && got == "integer") {
+	// An integer is a number, and any number with a zero fractional part is
+	// an integer (isIntegral), as JSON Schema counts them; got names the
+	// form, the message's.
+	if got != want && !(want == "number" && got == "integer") &&
+		!(want == "integer" && got == "number" && isIntegral(string(v.(number)))) {
 		d.failAt(p, "expected %s, got %s", want, got)
 		return
 	}
@@ -463,22 +472,21 @@ func (d *decoder) checkAt(c *codec, s *schema, v any, at vpath) {
 		if _, err := base64.StdEncoding.DecodeString(str); err != nil {
 			d.failAt(p, "%q is not valid base64", d.value(str))
 		}
-	case kInt:
+	case kInt, kUint:
 		lit := string(v.(number))
-		n, err := strconv.ParseInt(lit, 10, c.t.Bits())
-		if err != nil {
+		n, u, _, fits := integerOf(lit, c.kind == kInt, c.t.Bits())
+		if !fits {
 			d.failAt(p, "%s is out of range for %s", d.value(lit), c.t.Kind())
 			return
 		}
-		d.num(s, float64(n), lit, p)
-	case kUint:
-		lit := string(v.(number))
-		n, err := strconv.ParseUint(lit, 10, c.t.Bits())
-		if err != nil {
-			d.failAt(p, "%s is out of range for %s", d.value(lit), c.t.Kind())
-			return
+		if c.direct && !v2Integer(c, lit) {
+			d.literals = true
 		}
-		d.num(s, float64(n), lit, p)
+		f := float64(n)
+		if c.kind == kUint {
+			f = float64(u)
+		}
+		d.num(s, f, lit, p)
 	case kFloat:
 		lit := string(v.(number))
 		_, f, err := parseFloat(lit, c.t.Bits())
@@ -847,6 +855,104 @@ func methodsUnder(c *codec) map[*codec]bool {
 	return codecsUnder(c, func(c *codec) bool {
 		return c.kind == kJSON || c.kind == kMap && c.keyMethods && c.key.kind == kJSON
 	})
+}
+
+// v2Integer reports whether encoding/json/v2 reads lit, an integer check
+// took for c, of kind kInt or kUint, as it is written: an integer literal,
+// with no minus for an unsigned type (v2 refuses -0 there).
+func v2Integer(c *codec, lit string) bool {
+	return isIntegerLiteral(lit) && (c.kind == kInt || lit[0] != '-')
+}
+
+// integerLiterals returns data, a body of c that check passed, with each
+// integer v2 reads by its kind (codec.direct) but would refuse as written
+// (v2Integer) written as the integer literal of its value (1.0 as 1, 1e2 as
+// 100, -0 as 0), so that v2 reads the value check took. It reads data in
+// step with v, its parsed tree, entering what v2 reads by kind and nothing a
+// type reads itself (a JSON-method type's value, a key), whose numbers stay
+// as sent. Only numbers change, so a JSON Pointer names the same value in
+// both.
+func integerLiterals(c *codec, v any, data []byte) []byte {
+	w := &literalWalk{dec: jsontext.NewDecoder(bytes.NewReader(data)), data: data, out: make([]byte, 0, len(data)+16)}
+	w.value(c, v)
+	return append(w.out, data[w.copied:]...)
+}
+
+// A literalWalk is integerLiterals reading a body.
+type literalWalk struct {
+	dec    *jsontext.Decoder
+	data   []byte
+	out    []byte
+	copied int // data[:copied] is in out
+}
+
+// value reads one value of c, whose parsed tree is v. The body passed check,
+// so every read succeeds and every object is c's.
+func (w *literalWalk) value(c *codec, v any) {
+	switch c.kind {
+	case kInt, kUint:
+		raw, _ := w.dec.ReadValue()
+		if !c.direct || raw.Kind() != '0' || v2Integer(c, string(raw)) {
+			return
+		}
+		end := int(w.dec.InputOffset())
+		w.out = append(w.out, w.data[w.copied:end-len(raw)]...)
+		n, u, _, _ := integerOf(string(raw), c.kind == kInt, c.t.Bits())
+		if c.kind == kInt {
+			w.out = strconv.AppendInt(w.out, n, 10)
+		} else {
+			w.out = strconv.AppendUint(w.out, u, 10)
+		}
+		w.copied = end
+		return
+	case kNull:
+		if v != nil {
+			w.value(c.elem, v)
+			return
+		}
+	case kOneOf:
+		m, _ := v.(map[string]any)
+		tag, _ := m[c.disc].(string)
+		if vc := c.variant([]byte(tag)); vc != nil && m != nil {
+			w.value(vc, v)
+			return
+		}
+	case kStruct:
+		if m, ok := v.(map[string]any); ok {
+			w.dec.ReadToken() // '{'
+			for w.dec.PeekKind() != '}' {
+				name, _ := w.dec.ReadToken()
+				k := name.String()
+				if i := c.fieldIndex([]byte(k)); i >= 0 {
+					w.value(c.fields[i].c, m[k])
+				} else {
+					w.dec.SkipValue()
+				}
+			}
+			w.dec.ReadToken() // '}'
+			return
+		}
+	case kSlice:
+		if a, ok := v.([]any); ok {
+			w.dec.ReadToken() // '['
+			for _, el := range a {
+				w.value(c.elem, el)
+			}
+			w.dec.ReadToken() // ']'
+			return
+		}
+	case kMap:
+		if m, ok := v.(map[string]any); ok {
+			w.dec.ReadToken() // '{'
+			for w.dec.PeekKind() != '}' {
+				name, _ := w.dec.ReadToken()
+				w.value(c.elem, m[name.String()])
+			}
+			w.dec.ReadToken() // '}'
+			return
+		}
+	}
+	w.dec.SkipValue()
 }
 
 // applyDefaults sets, at any depth of dst, every member missing from v that
@@ -1358,6 +1464,90 @@ func (d decimal) exactExp(b []byte) []byte {
 		return append(strconv.AppendInt(b, carry, 10), digits...)
 	}
 	return append(b, bytes.TrimLeft(digits, "0")...)
+}
+
+// isIntegral reports whether lit, a JSON number, is an integer as JSON
+// Schema counts one: a number with a zero fractional part, whatever its
+// form or size (7, 7.0, 0.7e1, 700e-2, -0, 1e400).
+func isIntegral(lit string) bool {
+	if isIntegerLiteral(lit) {
+		return true
+	}
+	d := parseDecimal(lit)
+	return d.digits == "" || d.exp >= int64(d.n)
+}
+
+// integerOf reads lit, a JSON number, as a value of an integer Go type,
+// signed or not, of size bits. It returns the integer, n for a signed type
+// and u for an unsigned one, whether lit is an integer (isIntegral), and
+// whether the type holds it; -0 is 0, which an unsigned type holds. An
+// integer literal is read by strconv; any other form exactly, from its
+// decimal. Either way the time is bounded by lit's length and nothing is
+// allocated, whatever the exponent: an integer of more than 20 digits fits
+// no Go type, and its digits are not read.
+func integerOf(lit string, signed bool, size int) (n int64, u uint64, integral, fits bool) {
+	if isIntegerLiteral(lit) {
+		var err error
+		switch {
+		case signed:
+			n, err = strconv.ParseInt(lit, 10, size)
+		case lit[0] == '-':
+			// -0 is 0; any other negative integer is out of range.
+			return 0, 0, true, strings.TrimLeft(lit[1:], "0") == ""
+		default:
+			u, err = strconv.ParseUint(lit, 10, size)
+		}
+		if err != nil {
+			return 0, 0, true, false
+		}
+		return n, u, true, true
+	}
+	d := parseDecimal(lit)
+	if d.digits != "" && d.exp < int64(d.n) {
+		return 0, 0, false, false // a fractional part
+	}
+	m, ok := d.magnitude()
+	switch {
+	case !ok:
+	case !signed:
+		if !d.neg && (size == 64 || m < 1<<size) {
+			return 0, m, true, true // zero is never neg (parseDecimal)
+		}
+	case d.neg:
+		if m <= 1<<(size-1) {
+			return int64(-m), 0, true, true // -m wraps, so 2^63 is MinInt64
+		}
+	case m < 1<<(size-1):
+		return int64(m), 0, true, true
+	}
+	return 0, 0, true, false
+}
+
+// magnitude returns |d|, an integer, and whether it is below 2^64. An
+// integer has d.exp digits, so past 20 it is not, and the digits are not
+// read; otherwise at most 20 digits are.
+func (d decimal) magnitude() (uint64, bool) {
+	if d.exp > 20 {
+		return 0, false
+	}
+	var m uint64
+	for i := 0; i < len(d.digits); i++ {
+		if d.digits[i] == '.' {
+			continue
+		}
+		c := uint64(d.digits[i] - '0')
+		if m > (math.MaxUint64-c)/10 {
+			return 0, false
+		}
+		m = m*10 + c
+	}
+	for range d.exp - int64(d.n) {
+		if m > math.MaxUint64/10 {
+			return 0, false
+		}
+		m *= 10
+	}
+	return m, true
 }
 
 // array checks the array keywords and reports whether to check the

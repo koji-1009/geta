@@ -49,12 +49,12 @@ func TestRecoverLogsTheMethodServed(t *testing.T) {
 // it set: the 500 Recover writes carries none of its headers or cookies.
 func TestAPanicBehindABufferLeavesNoOutputHeaders(t *testing.T) {
 	type out struct {
-		Session *http.Cookie `cookie:"session"`
-		Note    string       `header:"X-Note"`
-		Body    ok           `body:"json"`
+		Session *geta.Cookie[string] `cookie:"session"`
+		Note    string               `header:"X-Note"`
+		Body    ok                   `body:"json"`
 	}
 	h := func(context.Context, *empty) (*out, error) {
-		return &out{Session: &http.Cookie{Value: "s1"}, Note: "n", Body: ok{true}}, nil
+		return &out{Session: &geta.Cookie[string]{Value: "s1"}, Note: "n", Body: ok{true}}, nil
 	}
 	boom := geta.Ordered(geta.Order{Rank: geta.OrderValidate.Rank + 500, Name: "boom"}, func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { next.ServeHTTP(w, r); panic("after") })

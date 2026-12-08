@@ -259,7 +259,7 @@ func jsonType(v any) string {
 }
 
 // isIntegerLiteral reports whether a JSON number is written without a
-// fraction or exponent; 1.0 is not an integer.
+// fraction or exponent: 1, not 1.0, though both are integers (isIntegral).
 func isIntegerLiteral(s string) bool {
 	for i, c := range s {
 		if c == '-' && i == 0 {

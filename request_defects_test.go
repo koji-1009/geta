@@ -110,12 +110,13 @@ func TestHeaderListsAreReadAsTheDocumentSays(t *testing.T) {
 		fmt.Sprint(*got.Codes) != "[high low]" {
 		t.Fatal(rec.Code, rec.Body, got)
 	}
-	// The document states what an element carries: no comma, not empty.
+	// The document states what an element carries: no comma, not empty; and
+	// that the required list, a list of no element being no value, holds one.
 	for _, p := range at(t, doc(t, app), "paths", "/l", "get", "parameters").([]any) {
 		pm := p.(map[string]any)
 		switch pm["name"] {
 		case "X-Tag":
-			if g := compact(t, pm["schema"]); g != compact(t, map[string]any{"type": "array", "maxItems": 8192,
+			if g := compact(t, pm["schema"]); g != compact(t, map[string]any{"type": "array", "minItems": 1, "maxItems": 8192,
 				"items": map[string]any{"type": "string", "maxLength": 4096, "pattern": elementPattern}}) {
 				t.Error(g)
 			}
@@ -350,7 +351,8 @@ type rqEcho struct {
 // it is UTF-8, as a JSON body's strings are by JSON's grammar: other bytes
 // are a 400 wherever they are sent, not a value bound into a string no JSON
 // writes (a handler echoing it answered 500). A cookie net/http reads holds
-// printable ASCII alone, so such a cookie is never read. A name the form
+// printable ASCII alone, so a cookie sent with such bytes is never read; one
+// that percent-encodes them is refused once decoded. A name the form
 // does not declare is named with the bytes that are not UTF-8 as U+FFFD, so
 // the problem can be written.
 func TestTextThatIsNotUTF8IsRefused(t *testing.T) {
@@ -382,6 +384,7 @@ func TestTextThatIsNotUTF8IsRefused(t *testing.T) {
 		{"/t?t=%ED%A0%80", nil, "query t: " + why},
 		{"/t?deep[m]=%FF", nil, "query deep[m]: " + why},
 		{"/t", []string{"X-H", "a\xffb"}, "header X-H: " + why},
+		{"/t", []string{"Cookie", "c=a%FFb"}, "cookie c: " + why},
 		{"/p/%FF", nil, "path s: " + why},
 	} {
 		rec := do(t, app, "GET", c.target, c.headers...)
@@ -406,7 +409,7 @@ func TestTextThatIsNotUTF8IsRefused(t *testing.T) {
 	if rec := do(t, app, "GET", "/t", "Cookie", "c=a\xffb"); rec.Code != 200 || got.C != nil {
 		t.Errorf("cookie: %d %s %v", rec.Code, rec.Body, got.C)
 	}
-	if rec := do(t, app, "GET", "/t?q=%C3%A9&deep[m]=%E2%82%AC", "X-H", "é"); rec.Code != 200 || *got.Q != "é" || *got.H != "é" || *got.Deep.M != "€" {
+	if rec := do(t, app, "GET", "/t?q=%C3%A9&deep[m]=%E2%82%AC", "X-H", "é", "Cookie", "c=%C3%A9"); rec.Code != 200 || *got.Q != "é" || *got.H != "é" || *got.Deep.M != "€" || *got.C != "é" {
 		t.Errorf("UTF-8: %d %s", rec.Code, rec.Body)
 	}
 }
@@ -533,9 +536,9 @@ type rqNumFormIn struct {
 	} `body:"form"`
 }
 
-// An integer parameter is written as JSON writes an integer, as a number
-// parameter is written as a JSON number and a default is: no leading zero
-// and no plus, in a query, a header, a deepObject, and a form alike.
+// An integer parameter is written as a JSON number, as a number parameter
+// and a default are: no leading zero and no plus, in a query, a header, a
+// deepObject, and a form alike.
 func TestIntegerParametersAreJSONIntegers(t *testing.T) {
 	var got *rqNumIn
 	c := getatest.New(t, geta.Table{Routes: []geta.Entry{
@@ -620,7 +623,8 @@ func TestABodyAnsweredOnItsOwnComesBeforeParameterViolations(t *testing.T) {
 		fmt.Sprint(listed(p)) != "[query n: expected integer, got string body $.a: missing required field body $.b: unknown field]" {
 		t.Error(p.Status, listed(p))
 	}
-	if p := c.Content(http.MethodPost, "/r?n=x", "text/csv", nil).Problem(); p.Status != 400 ||
+	// No content (zero bytes of text/csv would be an empty file).
+	if p := c.Post("/r?n=x", nil).Problem(); p.Status != 400 ||
 		fmt.Sprint(listed(p)) != "[query n: expected integer, got string body $: missing required request body]" {
 		t.Error(p.Status, listed(p))
 	}

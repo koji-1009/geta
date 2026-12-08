@@ -3,6 +3,7 @@ package geta
 import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"io"
 	"mime"
@@ -203,9 +204,14 @@ func (r *registry) paramPlan(f reflect.StructField, loc, name string, index []in
 	if err != nil {
 		return paramPlan{}, err
 	}
-	// getavet applies the same rule (checkInputField).
+	// getavet applies the same rules (checkInputField).
 	if use, err = carried(loc, name, use); err != nil {
 		return paramPlan{}, err
+	}
+	if c.kind == kSlice && !optional {
+		if use, err = listed(fmt.Sprintf("%s parameter %q", loc, name), use); err != nil {
+			return paramPlan{}, err
+		}
 	}
 	// A default or example must also be carriable.
 	if err := use.checkValues(c); err != nil {
@@ -312,7 +318,12 @@ func (p *inPlan) bind(w http.ResponseWriter, r *http.Request, dst reflect.Value,
 		case "cookie":
 			// A browser may send one name twice, for two paths; the first wins.
 			if cs := r.CookiesNamed(pp.name); len(cs) > 0 {
-				raw = []string{cs[0].Value}
+				v, err := cookieValue(cs[0].Value)
+				if err != nil {
+					errs = append(errs, Violation{In: "cookie", Path: pp.name, Message: err.Error()})
+					continue
+				}
+				raw = []string{v}
 			}
 		}
 		field := dst.FieldByIndex(pp.index)
@@ -411,6 +422,25 @@ func contentRefused(r *http.Request) *bindError {
 	}
 	return &bindError{status: http.StatusUnsupportedMediaType, detail: "the operation takes no request content"}
 }
+
+// cookieValue decodes a cookie parameter's value as OpenAPI's default style
+// for a cookie, form, encodes a primitive value (OpenAPI 3.2.0 §4.12.2.2,
+// appendix D.1): RFC 6570 percent-encoding, where %XX is a byte and "+",
+// which RFC 6570 sends as %2B, is itself, not a space. A value with no "%"
+// is returned as is, without allocating. The decoded text is checked as
+// UTF-8 afterwards, as any string parameter's is.
+func cookieValue(s string) (string, error) {
+	if strings.IndexByte(s, '%') < 0 {
+		return s, nil
+	}
+	v, err := url.PathUnescape(s)
+	if err != nil {
+		return "", errMalformedPercent
+	}
+	return v, nil
+}
+
+var errMalformedPercent = errors.New("malformed percent-encoding")
 
 // headerElements splits a list header's lines into elements (RFC 9110
 // §5.6.1): split on commas, trim spaces and tabs, drop empty elements.
@@ -536,24 +566,24 @@ func (pp *paramPlan) bindFast(s string, dst reflect.Value, limits Limits) bool {
 			return false
 		}
 		target().SetBool(s == "true")
-	case kInt:
-		if !isJSONInteger(s) {
+	case kInt, kUint:
+		// A JSON number with a zero fractional part, as paramValue reads it.
+		if !isJSONInteger(s) && !jsonNumberSyntax.MatchString(s) {
 			return false
 		}
-		n, err := strconv.ParseInt(s, 10, pp.c.t.Bits())
-		if err != nil || !numOK(use, s, float64(n)) {
+		n, u, integral, fits := integerOf(s, pp.c.kind == kInt, pp.c.t.Bits())
+		near := float64(n)
+		if pp.c.kind == kUint {
+			near = float64(u)
+		}
+		if !integral || !fits || !numOK(use, s, near) {
 			return false
 		}
-		target().SetInt(n)
-	case kUint:
-		if !isJSONInteger(s) {
-			return false
+		if pp.c.kind == kInt {
+			target().SetInt(n)
+		} else {
+			target().SetUint(u)
 		}
-		n, err := strconv.ParseUint(s, 10, pp.c.t.Bits())
-		if err != nil || !numOK(use, s, float64(n)) {
-			return false
-		}
-		target().SetUint(n)
 	case kFloat:
 		if !jsonNumberSyntax.MatchString(s) {
 			return false
@@ -584,11 +614,11 @@ func setScalar(c *codec, s string, dst reflect.Value) {
 	case kBool:
 		dst.SetBool(s == "true")
 	case kInt:
-		n, _ := strconv.ParseInt(s, 10, c.t.Bits())
+		n, _, _, _ := integerOf(s, true, c.t.Bits())
 		dst.SetInt(n)
 	case kUint:
-		n, _ := strconv.ParseUint(s, 10, c.t.Bits())
-		dst.SetUint(n)
+		_, u, _, _ := integerOf(s, false, c.t.Bits())
+		dst.SetUint(u)
 	case kFloat:
 		f, _ := strconv.ParseFloat(s, c.t.Bits())
 		dst.SetFloat(f)
@@ -598,11 +628,13 @@ func setScalar(c *codec, s string, dst reflect.Value) {
 }
 
 // paramValue converts a parameter's text to the JSON value it stands for, so
-// it is validated as a body is. A number must use JSON syntax.
+// it is validated as a body is. A number must use JSON syntax; an integer's
+// is any with a zero fractional part (isIntegral), and other text, a
+// fraction included, stays a string, which check refuses.
 func paramValue(c *codec, s string) any {
 	switch c.kind {
 	case kInt, kUint:
-		if isJSONInteger(s) {
+		if isJSONInteger(s) || jsonNumberSyntax.MatchString(s) && isIntegral(s) {
 			return number(s)
 		}
 	case kFloat:
@@ -740,7 +772,15 @@ func (b *bodyPlan) reference(dec *jsontext.Decoder, data []byte, dst reflect.Val
 		dst.Set(ptr)
 		target = ptr.Elem()
 	}
-	if err := json.Unmarshal(data, target.Addr().Interface(), b.opts); err != nil {
+	// v2 reads an integer only from an integer literal, and no -0 into an
+	// unsigned type, so the integers check took in other forms are written
+	// as literals for it (integerLiterals). data stays as sent, for the
+	// methods and the paths of v2's refusals.
+	read := data
+	if d.literals {
+		read = integerLiterals(b.c, tree, data)
+	}
+	if err := json.Unmarshal(read, target.Addr().Interface(), b.opts); err != nil {
 		// v2 stops at its first refusal: list every method's instead. Only
 		// when no method refuses is v2's refusal its own (two names a key's
 		// method reads as one key).
@@ -799,23 +839,11 @@ func acceptFor(method string) string {
 }
 
 // codingRefused answers 415 with Accept-Encoding: identity to content in a
-// content coding (RFC 9110 §8.4, §12.5.3), and nil otherwise. geta decodes
-// no coding; "identity" counts as none. The detail quotes the codings cut by
-// clip to maxValueBytes, as unsupported quotes a Content-Type.
+// content coding (RFC 9110 §8.4, §12.5.3), and nil otherwise. The detail
+// quotes the codings cut by clip to maxValueBytes, as unsupported quotes a
+// Content-Type.
 func codingRefused(w http.ResponseWriter, r *http.Request) *bindError {
-	vs := r.Header.Values("Content-Encoding")
-	if len(vs) == 0 {
-		return nil
-	}
-	var codings []string
-	for _, v := range vs {
-		for c := range strings.SplitSeq(v, ",") {
-			// Trim only OWS (RFC 9110 §5.6.1).
-			if c = strings.Trim(c, " \t"); c != "" && !strings.EqualFold(c, "identity") {
-				codings = append(codings, c)
-			}
-		}
-	}
+	codings := contentCodings(r)
 	if len(codings) == 0 {
 		return nil
 	}
@@ -823,4 +851,28 @@ func codingRefused(w http.ResponseWriter, r *http.Request) *bindError {
 	return &bindError{status: http.StatusUnsupportedMediaType,
 		detail: fmt.Sprintf("Content-Encoding %q is not supported", clip(strings.Join(codings, ", "), maxValueBytes)),
 		logged: "unsupported Content-Encoding"}
+}
+
+// contentCodings returns the content codings r's Content-Encoding lines
+// list. geta decodes no coding; "identity" counts as none.
+func contentCodings(r *http.Request) []string {
+	var codings []string
+	for _, v := range r.Header.Values("Content-Encoding") {
+		for c := range strings.SplitSeq(v, ",") {
+			// Trim only OWS (RFC 9110 §5.6.1).
+			if c = strings.Trim(c, " \t"); c != "" && !strings.EqualFold(c, "identity") {
+				codings = append(codings, c)
+			}
+		}
+	}
+	return codings
+}
+
+// emptyRepresentation reports whether r, whose content ended before its
+// first byte, sent the empty representation of media type mt, a lower case
+// essence: zero-length content ("Content-Length: 0 (indicating empty
+// content)", RFC 9110 §8.6) that its Content-Type labels mt, in no content
+// coding. Any other zero-length content is no content.
+func emptyRepresentation(r *http.Request, mt string) bool {
+	return len(contentCodings(r)) == 0 && isMediaType(r.Header.Get("Content-Type"), mt)
 }

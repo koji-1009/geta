@@ -72,24 +72,59 @@ func refListElements(lines []string) []string {
 	return out
 }
 
-var refJSONInteger = regexp.MustCompile(`^-?(0|[1-9][0-9]*)$`)
+var refJSONNumber = regexp.MustCompile(`^-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?$`)
 
-// refInt reads s as a parameter's integer of bits bits: an integer as JSON
-// writes one, in the type's range. -0 is 0 to a signed type, and refused by
-// an unsigned one, as encoding/json/v2 refuses it there in a body.
+// refInt reads s as a parameter's integer of bits bits: a JSON number with a
+// zero fractional part, as JSON Schema counts integers (7.0, 0.7e1, and
+// 700e-2 are 7; -0 is 0, to an unsigned type too), in the type's range. The
+// decimal point is moved by the exponent over the digits as written; an
+// integer of more than 20 digits is past every range, and is not written
+// out.
 func refInt(s string, bits int, unsigned bool) (int64, uint64, bool) {
-	if !refJSONInteger.MatchString(s) {
+	m := refJSONNumber.FindStringSubmatch(s)
+	if m == nil {
 		return 0, 0, false
 	}
+	digits := m[1] + strings.TrimPrefix(m[2], ".")
+	first := strings.IndexFunc(digits, func(r rune) bool { return r != '0' })
+	if first < 0 {
+		return 0, 0, true // zero, however written
+	}
+	var exp int64
+	if m[3] != "" {
+		e, err := strconv.ParseInt(m[3][1:], 10, 64)
+		if err != nil {
+			return 0, 0, false // a nonzero number past 10^±2^63: no integer in range
+		}
+		exp = e
+	}
+	point := int64(len(m[1])) + exp // where the point falls in digits
+	switch {
+	case point <= int64(first):
+		return 0, 0, false // 0.d…, d not 0: a fraction
+	case point-int64(first) > 20:
+		return 0, 0, false // more than 20 digits
+	}
+	whole := digits
+	if p := int(point); p < len(digits) {
+		if strings.Trim(digits[p:], "0") != "" {
+			return 0, 0, false // a fraction
+		}
+		whole = digits[:p]
+	} else {
+		whole += strings.Repeat("0", p-len(digits))
+	}
+	whole = strings.TrimLeft(whole, "0")
+	if s[0] == '-' {
+		whole = "-" + whole
+	}
 	if unsigned {
-		u, err := strconv.ParseUint(s, 10, bits)
+		u, err := strconv.ParseUint(whole, 10, bits)
 		return 0, u, err == nil
 	}
-	n, err := strconv.ParseInt(s, 10, bits)
+	n, err := strconv.ParseInt(whole, 10, bits)
 	return n, 0, err == nil
 }
-
-var refJSONNumber = regexp.MustCompile(`^-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?$`)
 
 var refUUID = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
 
@@ -221,18 +256,18 @@ const fzMaxViolations = 50
 // FuzzHeaderParameters sends each header parameter of fzHeaderIn as no line,
 // one line, or two, of two fuzzed values, and holds the answer to the
 // reference reading of every header at once: a header that is not a list
-// binds one line held to its type (an integer as JSON writes one in range, a
-// number as JSON writes one, a date-time of RFC 3339, a 36-character uuid,
-// an enum member, a string that is a UTF-8 header field value; a string and
-// a date-time within MaxStringLength, fzHeaderLimits'), and two
-// lines are "given 2 times"; a list is its lines split at commas, trimmed,
-// empty elements dropped, each element held to the element's type at
-// name[i], and a list of no element is absent. Every header the reference
-// takes binds the reference's value; a request with any it refuses is a 400
-// problem whose violations name exactly the first of the refused, in order
-// (50 at most, fewer past 16 KiB of violations), omitted counting the rest,
-// and the handler does not run. A bound list, joined again with ", ", reads
-// back as itself.
+// binds one line held to its type (an integer, a JSON number with no
+// fractional part, in range, a number as JSON writes one, a date-time of
+// RFC 3339, a 36-character uuid, an enum member, a string that is a UTF-8
+// header field value; a string and a date-time within MaxStringLength,
+// fzHeaderLimits'), and two lines are "given 2 times"; a list is its lines
+// split at commas, trimmed, empty elements dropped, each element held to the
+// element's type at name[i], and a list of no element is absent. Every
+// header the reference takes binds the reference's value; a request with any
+// it refuses is a 400 problem whose violations name exactly the first of the
+// refused, in order (50 at most, fewer past 16 KiB of violations), omitted
+// counting the rest, and the handler does not run. A bound list, joined
+// again with ", ", reads back as itself.
 func FuzzHeaderParameters(f *testing.F) {
 	var got *fzHeaderIn
 	app, err := geta.New(one("/h", get(func(_ context.Context, in *fzHeaderIn) (*ok, error) {
@@ -259,6 +294,9 @@ func FuzzHeaderParameters(f *testing.F) {
 		{"1998-12-31T23:59:60Z", "1990-12-31T15:59:59-24:00"},
 		{"2026-07-18t09:30:00.123456789123z", "2026-07-18T09:30:00,5Z"},
 		{"\xff", "a\xc3"}, {"-1, 2", "300"}, {"1e-400", "-0.0"},
+		// Integers with a fraction or an exponent, at the ranges' bounds.
+		{"2.55e2, 3.2767e4", "2.56e2,-3.2769e4"}, {"9.223372036854775807e18", "9223372036854775808.0"},
+		{"1e1000000000", "0e999999999, 1e-1000000000"}, {"7.5", "-0e1"},
 		// At MaxStringLength and past it.
 		{strings.Repeat("a", fzHeaderLimits.MaxStringLength), strings.Repeat("a", fzHeaderLimits.MaxStringLength+1)},
 		{"2026-07-18T09:30:00." + strings.Repeat("1", fzHeaderLimits.MaxStringLength-21) + "Z",

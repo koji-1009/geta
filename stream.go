@@ -17,8 +17,9 @@ import (
 // Stream is a server-sent event stream. An operation returns a *Stream[T]
 // as its output; each value its source yields is one event whose data is the
 // value's JSON. Every middleware in front of the handler, the gate included,
-// has run before the stream opens, and the document lists the stream with
-// T's schema. A HEAD request gets the headers only.
+// has run before the stream opens, and the document lists the stream, each
+// event's data with T's schema in OpenAPI 3.2 (3.1 has no schema per event,
+// and states the media type alone). A HEAD request gets the headers only.
 //
 // A T with an EventName() string method names each event; one with an
 // EventID() string method gives it an id. Neither may contain CR, LF, or NUL.
@@ -75,7 +76,10 @@ func (p *streamPlan[T]) eventCodec() *codec { return p.c }
 func (p *streamPlan[T]) document(r map[string]any, f oasFeatures) {
 	r["description"] = "An event stream; each event's data is one JSON value"
 	if !f.itemSchema {
-		r["content"] = map[string]any{"text/event-stream": map[string]any{"schema": p.c.use().document(nil)}}
+		// A schema applies to the whole content (3.2 §4.14.3), which is an
+		// event stream, not one event's value, and 3.1 has no schema per
+		// event: the media type is stated alone, as raw content is.
+		r["content"] = map[string]any{"text/event-stream": map[string]any{}}
 		return
 	}
 	// OpenAPI 3.2 §4.14.4: each item is a parsed event. event and id are

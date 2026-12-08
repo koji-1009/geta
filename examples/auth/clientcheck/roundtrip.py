@@ -15,7 +15,7 @@ import threading
 import httpx
 from geta_auth_example_client import AuthenticatedClient, Client
 from geta_auth_example_client.api.default import get_admin_whoami, get_me, get_public, post_login, post_logout
-from geta_auth_example_client.models import Done, Identity, Message, PostLoginBody, Problem, Role, SessionRole
+from geta_auth_example_client.models import Done, GetaProblem, Identity, Message, PostLoginBody, Role, SessionRole
 
 
 def expect(cond, what):
@@ -32,7 +32,7 @@ def main():
     p = get_public.sync(client=anon)
     expect(isinstance(p, Message), "a route that declares itself public")
     r = get_admin_whoami.sync_detailed(client=anon)
-    expect(r.status_code == 401 and isinstance(r.parsed, Problem) and r.headers["www-authenticate"] == "Bearer",
+    expect(r.status_code == 401 and isinstance(r.parsed, GetaProblem) and r.headers["www-authenticate"] == "Bearer",
            "no credentials is a documented 401 with a bare challenge")
     member = AuthenticatedClient(base_url=base, token="member-token", raise_on_unexpected_status=True)
     r = get_admin_whoami.sync_detailed(client=member)
@@ -43,7 +43,7 @@ def main():
 
     # The login is a form (application/x-www-form-urlencoded).
     r = post_login.sync_detailed(client=anon, body=PostLoginBody(username="admin", password="wrong"))
-    expect(r.status_code == 401 and isinstance(r.parsed, Problem), "a wrong password is a documented 401")
+    expect(r.status_code == 401 and isinstance(r.parsed, GetaProblem), "a wrong password is a documented 401")
     r = anon.get_httpx_client().post("/login", json={"username": "admin", "password": "admin-pass"})
     expect(r.status_code == 415 and r.headers["accept"] == "application/x-www-form-urlencoded", "JSON is a 415 naming the form")
     r = post_login.sync_detailed(client=anon, body=PostLoginBody(username="admin", password="admin-pass"))

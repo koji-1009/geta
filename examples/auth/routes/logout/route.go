@@ -27,8 +27,8 @@ type Sessions interface {
 type Handler struct{ Sessions Sessions }
 
 type LoggedOut struct {
-	Session *http.Cookie `cookie:"sid"`
-	Body    Done         `body:"json"`
+	Session *geta.Cookie[string] `cookie:"sid"`
+	Body    Done                 `body:"json"`
 }
 
 type Done struct {
@@ -39,7 +39,8 @@ func (h Handler) Post(ctx context.Context, _ *struct{}) (*LoggedOut, error) {
 	if err := h.Sessions.Logout(ctx, auth.Caller.Must(ctx).Session); err != nil {
 		return nil, err
 	}
-	// A cookie is deleted by its name and path, not its value.
-	c := &http.Cookie{Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode, MaxAge: -1}
+	// A cookie is deleted by its name and path, not its value: a negative
+	// MaxAge sends Max-Age=0 with an empty value.
+	c := &geta.Cookie[string]{Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode, MaxAge: -1}
 	return &LoggedOut{Session: c, Body: Done{OK: true}}, nil
 }

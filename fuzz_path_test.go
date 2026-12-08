@@ -56,10 +56,10 @@ func refDate(s string) bool {
 // are redirected (308) to the clean path on the request's host; an empty
 // segment matches nothing (404); any other, its escapes decoded (%2F stays
 // in the segment, %2E is no dot segment), binds the reference's value (an
-// integer as JSON writes one in range, a 36-character uuid, a real
-// full-date, a UTF-8 string within its maxLength) or is a 400 problem whose
-// one violation is the parameter's, in path. The segment is cut to 128
-// bytes (fzCut), past the longest value any parameter takes.
+// integer, a JSON number with no fractional part, in range, a 36-character
+// uuid, a real full-date, a UTF-8 string within its maxLength) or is a 400
+// problem whose one violation is the parameter's, in path. The segment is
+// cut to 128 bytes (fzCut), past the longest value any parameter takes.
 func FuzzPathValues(f *testing.F) {
 	var got string
 	echo := func(v fmt.Stringer) { got = v.String() }
@@ -79,6 +79,7 @@ func FuzzPathValues(f *testing.F) {
 		f.Fatal(err)
 	}
 	for _, s := range []string{"7", "-0", "007", "+7", "2147483648", "-2147483648", "1e3", "%37", "%2D1",
+		"7.0", "7.5", "-0.0", "70e-1", "2.147483647e9", "2.147483648e9", "-2.147483648E+9", "1e1000000000", "1e-1000000000", "0e999999999",
 		"123e4567-e89b-12d3-a456-426614174000", "123E4567-E89B-12D3-A456-426614174000", "%7B123e4567-e89b-12d3-a456-426614174000%7D",
 		"2024-02-29", "2023-02-29", "0000-02-29", "2024-1-01", "2024-01-01T00:00:00Z",
 		"a%2Fb", "a/b", "%2E", "%2E%2E", ".", "..", "", "%", "%zz", "%C3%A9", "%FF", "%00", "a%20b", "12345678", "123456789",

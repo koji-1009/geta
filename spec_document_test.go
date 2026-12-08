@@ -30,16 +30,18 @@ type specNamed struct {
 
 func (specNamed) EventName() string { return "tick" }
 
-// In 3.1 a stream's 200 is the event type's schema under text/event-stream;
-// in 3.2 each event is described, its event property present and required
-// exactly when the type names its events, its id likewise.
+// In 3.1 a stream's 200 is text/event-stream with no schema: a schema would
+// apply to the whole content, which is a stream, not one event's value, and
+// 3.1 has none per event. In 3.2 each event is described, its event property
+// present and required exactly when the type names its events, its id
+// likewise.
 func TestStreamResponsesAreDocumented(t *testing.T) {
 	events := func(context.Context, *empty) (*geta.Stream[specNamed], error) {
 		return &geta.Stream[specNamed]{Events: func(func(specNamed) bool) {}}, nil
 	}
 	tbl := one("/s", get(events))
 	m := doc(t, accepts(t, tbl))
-	if got := compact(t, at(t, m, "paths", "/s", "get", "responses", "200")); got != `{"content":{"text/event-stream":{"schema":{"$ref":"#/components/schemas/specNamed"}}},"description":"An event stream; each event's data is one JSON value"}` {
+	if got := compact(t, at(t, m, "paths", "/s", "get", "responses", "200")); got != `{"content":{"text/event-stream":{}},"description":"An event stream; each event's data is one JSON value"}` {
 		t.Error("3.1:", got)
 	}
 	a, err := geta.New(tbl, geta.WithOpenAPI(geta.OpenAPI32))
@@ -507,7 +509,7 @@ func TestTheSharedRulesAreSet(t *testing.T) {
 		"CheckSchemaName":      schemaName("lib.利用者"),
 		"CheckProblemType":     problemType("int", false),
 		"CheckProblemField": problemField(field(struct {
-			Session *http.Cookie `cookie:"sid"`
+			Session *geta.Cookie[string] `cookie:"sid"`
 		}{}, "Session")),
 		"CheckProblemMember": problemMember("status", "int"),
 	} {

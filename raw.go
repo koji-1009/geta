@@ -51,9 +51,10 @@ func newRawPlan(f reflect.StructField, mt string, index []int) *rawPlan {
 }
 
 // bind reads the body into dst. A content coding or another media type is a
-// 415, and an empty body is no body. A body past MaxBodyBytes is a 413: here
-// for a []byte, and for an io.Reader when the handler reads past the limit
-// (Read returns *http.MaxBytesError, which fail answers 413).
+// 415. Zero bytes are the media type's empty representation where they are
+// one (emptyRepresentation), and no body otherwise. A body past MaxBodyBytes
+// is a 413: here for a []byte, and for an io.Reader when the handler reads
+// past the limit (Read returns *http.MaxBytesError, which fail answers 413).
 func (p *rawPlan) bind(w http.ResponseWriter, r *http.Request, dst reflect.Value, limits Limits) *bindError {
 	// Judge a declared body before reading any of it, so a client waiting
 	// for 100 Continue gets its answer without sending the body.
@@ -68,13 +69,18 @@ func (p *rawPlan) bind(w http.ResponseWriter, r *http.Request, dst reflect.Value
 	}
 	br := bufio.NewReader(http.MaxBytesReader(w, r.Body, limits.MaxBodyBytes))
 	if _, err := br.Peek(1); err != nil {
-		if err == io.EOF {
+		switch {
+		case err != io.EOF:
+			return readFailure(err, limits)
+		case !emptyRepresentation(r, p.essence):
+			// No body.
 			if !p.optional {
 				return bodyViolation("$", "missing required request body")
 			}
 			return nil
 		}
-		return readFailure(err, limits)
+		// Zero bytes labeled the media type are its empty representation,
+		// read below as any content is: a reader at EOF, or an empty slice.
 	}
 	if n <= 0 {
 		if be := p.judge(w, r); be != nil {
@@ -88,6 +94,9 @@ func (p *rawPlan) bind(w http.ResponseWriter, r *http.Request, dst reflect.Value
 	data, err := io.ReadAll(br)
 	if err != nil {
 		return readFailure(err, limits)
+	}
+	if data == nil {
+		data = []byte{} // zero bytes: an empty file, never nil
 	}
 	if p.optional {
 		dst.Set(reflect.ValueOf(&data))

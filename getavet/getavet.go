@@ -738,7 +738,12 @@ func (v *vetter) input(call *ast.CallExpr, in types.Type, seen map[string]string
 		if loc == "query" && vf.Kind == "struct" {
 			// A deepObject's fields are bound as a form's, not as JSON.
 			if err == nil {
-				v.form(call, deref(f.Type()).Underlying().(*types.Struct), deepObject, map[string]string{}, done)
+				members := map[string]string{}
+				if v.form(call, deref(f.Type()).Underlying().(*types.Struct), deepObject, members, done) {
+					if err := vet.CheckDeepMembers(name, len(members)); err != nil {
+						v.report(call, f.Pos(), fmt.Sprintf("%s: %v", f.Name(), err))
+					}
+				}
 			}
 			continue
 		}
@@ -754,8 +759,10 @@ const deepObject = "deepObject"
 
 // form checks the fields, schema tags, and types of a form body (enc "form"
 // or "multipart") or a deepObject query parameter (enc deepObject). seen
-// collects the names bound across embedded structs.
-func (v *vetter) form(call *ast.CallExpr, st *types.Struct, enc string, seen map[string]string, done *typeutil.Map) {
+// collects the names bound across embedded structs. sound reports that no
+// field was refused, so that seen names every member geta.New binds.
+func (v *vetter) form(call *ast.CallExpr, st *types.Struct, enc string, seen map[string]string, done *typeutil.Map) (sound bool) {
+	sound = true
 	for i := range st.NumFields() {
 		f, tag := st.Field(i), reflect.StructTag(st.Tag(i))
 		vf := field(f, tag)
@@ -769,10 +776,13 @@ func (v *vetter) form(call *ast.CallExpr, st *types.Struct, enc string, seen map
 		}
 		if err != nil {
 			v.report(call, f.Pos(), err.Error())
+			sound = false
 			continue
 		}
 		if walk {
-			v.form(call, f.Type().Underlying().(*types.Struct), enc, seen, done)
+			if !v.form(call, f.Type().Underlying().(*types.Struct), enc, seen, done) {
+				sound = false
+			}
 			continue
 		}
 		if _, ok := tag.Lookup("form"); !ok || !f.Exported() {
@@ -792,6 +802,7 @@ func (v *vetter) form(call *ast.CallExpr, st *types.Struct, enc string, seen map
 			v.jsonType(call, f.Pos(), f.Name(), deref(f.Type()), done, true)
 		}
 	}
+	return sound
 }
 
 // fileKind is a geta.File's kind in vet.Field.
@@ -869,6 +880,18 @@ func (v *vetter) output(call *ast.CallExpr, out types.Type) {
 			switch {
 			case header:
 				v.jsonType(call, f.Pos(), f.Name(), deref(f.Type()), done, false)
+			case cookie && vf.Cookie && vf.Pointer:
+				// The Value is read back by a cookie parameter of its type, so
+				// its schema tag is judged as that parameter's.
+				cv, _ := cookieOf(deref(f.Type()))
+				if s, has := tag.Lookup("schema"); has {
+					if kind := kindOf(cv); kind != "" {
+						if err := vet.CheckRequestSchemaTag(s, kind); err != nil {
+							v.report(call, f.Pos(), fmt.Sprintf("%s: %v", f.Name(), err))
+						}
+					}
+				}
+				v.jsonType(call, f.Pos(), f.Name(), cv, done, true)
 			case body && !cookie && !vf.Pointer:
 				// A pointer body is refused for being one.
 				v.jsonType(call, f.Pos(), f.Name(), f.Type(), done, false)
@@ -1003,8 +1026,17 @@ func field(f *types.Var, tag reflect.StructTag) vet.Field {
 	_, null := nullableOf(e)
 	_, deferred := deferredOf(e)
 	_, object := e.Underlying().(*types.Struct)
+	cv, cookie := cookieOf(e)
+	var cookieValue, cookieKind string
+	if cookie {
+		cookieValue = typeString(cv)
+		if _, ptr := cv.Underlying().(*types.Pointer); !ptr {
+			cookieKind = fieldKind(cv)
+		}
+	}
 	return vet.Field{Name: f.Name(), Exported: f.Exported(), Embedded: f.Embedded(), Tag: tag,
-		Type: typeString(t), Pointer: pointer, Struct: isStruct, Object: object, Interface: isInterface, Cookie: isCookie(t),
+		Type: typeString(t), Pointer: pointer, Struct: isStruct, Object: object, Interface: isInterface,
+		Cookie: cookie, CookieValue: cookieValue, CookieKind: cookieKind,
 		Text:     textMarshaler(e) || textUnmarshaler(e),
 		Methods:  ownJSON(e) || writesText(e) || textUnmarshaler(e),
 		Kind:     fieldKind(t),
@@ -1224,13 +1256,13 @@ func writeSignature(b *strings.Builder, sig *types.Signature, path bool) {
 	}
 }
 
-func isCookie(t types.Type) bool {
-	p, ok := t.(*types.Pointer)
-	if !ok {
-		return false
+// cookieOf returns the value type of t when t is a geta.Cookie.
+func cookieOf(t types.Type) (types.Type, bool) {
+	named, ok := types.Unalias(t).(*types.Named)
+	if !ok || qualifiedName(named) != getaPath+".Cookie" || named.TypeArgs().Len() != 1 {
+		return nil, false
 	}
-	named, ok := p.Elem().(*types.Named)
-	return ok && named.Obj().Pkg() != nil && named.Obj().Pkg().Path() == "net/http" && named.Obj().Name() == "Cookie"
+	return named.TypeArgs().At(0), true
 }
 
 // fieldKind is the vet.Field kind of a field's type after one pointer,

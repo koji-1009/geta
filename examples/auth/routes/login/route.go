@@ -57,9 +57,12 @@ type PostIn struct {
 	Body Credentials `body:"form"`
 }
 
+// LoggedIn sets the session cookie. Its schema states the id's form, 32 hex
+// digits, in the document; an id of another form would be a 500, not a
+// cookie the gate never admits.
 type LoggedIn struct {
-	Session *http.Cookie `cookie:"sid"`
-	Body    Role         `body:"json"`
+	Session *geta.Cookie[string] `cookie:"sid" schema:"pattern=^[0-9a-f]{32}$"`
+	Body    Role                 `body:"json"`
 }
 
 type Role struct {
@@ -75,6 +78,6 @@ func (h Handler) Post(ctx context.Context, in *PostIn) (*LoggedIn, error) {
 	// cross-site POSTs. Secure is left off because the demo serves plain
 	// HTTP; production over TLS adds it. Max-Age is the session's own
 	// lifetime, which the server enforces whatever the client keeps.
-	c := &http.Cookie{Value: sid, Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode, MaxAge: int(auth.SessionTTL / time.Second)}
+	c := &geta.Cookie[string]{Value: sid, Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode, MaxAge: int(auth.SessionTTL / time.Second)}
 	return &LoggedIn{Session: c, Body: Role{Role: in.Body.Username}}, nil
 }

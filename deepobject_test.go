@@ -98,7 +98,9 @@ func TestDeepObjectQueryParameters(t *testing.T) {
 }
 
 // A deepObject is documented as OpenAPI defines one: style deepObject,
-// explode true, an object schema of its members, closed as a form is.
+// explode true, an object schema of its members, closed as a form is. A
+// required one whose members are all optional holds one at least: an empty
+// object is sent as no key, which is the parameter missing.
 func TestDeepObjectIsDocumented(t *testing.T) {
 	m := doc(t, accepts(t, deepTable()))
 	params := at(t, m, "paths", "/items", "get", "parameters").([]any)
@@ -108,7 +110,7 @@ func TestDeepObjectIsDocumented(t *testing.T) {
 		t.Fatal(got)
 	}
 	if got := compact(t, params[1]); got != `{"explode":true,"in":"query","name":"page","required":true,`+
-		`"schema":{"additionalProperties":false,"properties":{"cursor":{"maxLength":16,"type":"string"},"size":{"default":20,"format":"int64","maximum":100,"type":"integer"}},"type":"object"},"style":"deepObject"}` {
+		`"schema":{"additionalProperties":false,"minProperties":1,"properties":{"cursor":{"maxLength":16,"type":"string"},"size":{"default":20,"format":"int64","maximum":100,"type":"integer"}},"type":"object"},"style":"deepObject"}` {
 		t.Fatal(got)
 	}
 }
@@ -145,6 +147,15 @@ func TestDeepObjectMistakesAreRefused(t *testing.T) {
 	type fileIn struct {
 		F withFile `query:"f"`
 	}
+	// Its one value, the empty object, is sent as no key: it never carries
+	// a value, required or not.
+	type noMember struct{}
+	type noMemberIn struct {
+		F noMember `query:"f"`
+	}
+	type optionalNoMemberIn struct {
+		F *noMember `query:"f"`
+	}
 	// A deepObject binds every key filter[...]: a plain parameter named one
 	// of them, before or after it, would be bound twice.
 	type plainAfter struct {
@@ -168,6 +179,8 @@ func TestDeepObjectMistakesAreRefused(t *testing.T) {
 		"constrained":   {one("/x", get(func(context.Context, *constrained) (*ok, error) { return nil, nil })), "on a struct type"},
 		"header struct": {one("/x", get(func(context.Context, *header) (*ok, error) { return nil, nil })), `header parameter "X-F" has unsupported type geta_test.ok`},
 		"file member":   {one("/x", get(func(context.Context, *fileIn) (*ok, error) { return nil, nil })), `form field "f" has file type geta.File outside a multipart body`},
+		"no member":     {one("/x", get(func(context.Context, *noMemberIn) (*ok, error) { return nil, nil })), `F: deepObject "f" has no member; an empty object is sent as no key, so it never carries a value`},
+		"optional none": {one("/x", get(func(context.Context, *optionalNoMemberIn) (*ok, error) { return nil, nil })), `F: deepObject "f" has no member; an empty object is sent as no key, so it never carries a value`},
 		"plain after":   {one("/x", get(func(context.Context, *plainAfter) (*ok, error) { return nil, nil })), `Min binds query parameter "filter[min]", which deepObject "filter" (F) also binds`},
 		"plain before":  {one("/x", get(func(context.Context, *plainBefore) (*ok, error) { return nil, nil })), `F: deepObject "filter" also binds query parameter "filter[x]" (Min)`},
 		"nested":        {one("/x", get(func(context.Context, *nested) (*ok, error) { return nil, nil })), `G binds query parameter "filter[a]", which deepObject "filter" (F) also binds`},

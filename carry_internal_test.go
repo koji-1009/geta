@@ -59,34 +59,35 @@ func TestCarriersHoldWhatTheirPatternsMatch(t *testing.T) {
 	}
 }
 
-// The cookie carrier passes exactly what net/http's Request.CookiesNamed
-// returns as it was sent: unquoted, or quoted as net/http's client quotes a
-// value with a space or a comma.
-func TestCookieCarrierIsWhatNetHTTPReads(t *testing.T) {
-	read := func(header string) (string, bool) {
-		r := &http.Request{Header: http.Header{"Cookie": {header}}}
-		cs := r.CookiesNamed("c")
-		if len(cs) == 0 {
-			return "", false
+// A cookie carries any text: every string, percent-encoded as RFC 6570
+// encodes a form-style value (all but the unreserved bytes) or as
+// JavaScript's encodeURIComponent does (which also leaves !'()* as they
+// are), is read by net/http's Request.CookiesNamed as sent and decoded by
+// cookieValue to the string itself.
+func TestCookieValuesCarryAnyText(t *testing.T) {
+	encode := func(s, keep string) string {
+		var b strings.Builder
+		for i := 0; i < len(s); i++ {
+			c := s[i]
+			if 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' || strings.IndexByte("-._~"+keep, c) >= 0 {
+				b.WriteByte(c)
+				continue
+			}
+			fmt.Fprintf(&b, "%%%02X", c)
 		}
-		return cs[0].Value, true
+		return b.String()
 	}
-	var values []string
-	for b := range 256 {
-		values = append(values, "a"+string([]byte{byte(b)})+"b", string([]byte{byte(b)}))
-	}
-	values = append(values, " a", "a ", " ", "a b,c", "é")
-	for _, v := range values {
-		got, ok := read(`c="` + v + `"`)
-		carried := ok && got == v
-		if carried != cookieCarries(v) {
-			t.Errorf("%q: net/http reads %q (%v) from the quoted value; cookieCarries says %v", v, got, ok, cookieCarries(v))
-		}
-	}
-	// What a value with no space or comma needs no quotes for, unquoted.
-	for _, v := range []string{"a", "a=b", "!#$%&'()*+-./:<=>?@[]^_`{|}~"} {
-		if got, ok := read("c=" + v); !ok || got != v || !cookieCarries(v) {
-			t.Errorf("%q: read %q, %v", v, got, ok)
+	for _, s := range carryStrings() {
+		for _, keep := range []string{"", "!'()*"} {
+			sent := encode(s, keep)
+			r := &http.Request{Header: http.Header{"Cookie": {"a=1; c=" + sent + "; d=2"}}}
+			cs := r.CookiesNamed("c")
+			if len(cs) != 1 || cs[0].Value != sent {
+				t.Fatalf("%q sent as %q: net/http reads %v", s, sent, cs)
+			}
+			if got, err := cookieValue(cs[0].Value); err != nil || got != s {
+				t.Fatalf("%q sent as %q: decoded %q, %v", s, sent, got, err)
+			}
 		}
 	}
 }
@@ -158,7 +159,6 @@ func TestCarriedFormatsCarryEveryValue(t *testing.T) {
 	// The formats left out have a value their place cannot carry.
 	for loc, uncarried := range map[string]map[string]string{
 		"header": {"json-pointer": "/a ", "relative-json-pointer": "0/a\t", "password": " "},
-		"cookie": {"json-pointer": "/;", "relative-json-pointer": "0/;", "password": ";"},
 	} {
 		for f, v := range uncarried {
 			if slices.Contains(carriedFormats[loc], f) || !formatChecks[f](v) || carriers[loc].holds(v) {

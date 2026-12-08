@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/koji-1009/geta"
 )
 
 // Output envelopes: what they may declare, and how embedded fields are
@@ -29,11 +31,11 @@ func TestRejectsSchemaTagOnOutputBody(t *testing.T) {
 // a header field's, so an envelope cannot name it as a header.
 func TestRejectsSetCookieHeaderField(t *testing.T) {
 	type out struct {
-		Raw     string       `header:"set-cookie"`
-		Session *http.Cookie `cookie:"sid"`
+		Raw     string               `header:"set-cookie"`
+		Session *geta.Cookie[string] `cookie:"sid"`
 	}
 	rejects(t, one("/x", get(func(context.Context, *empty) (*out, error) { return nil, nil })),
-		"out.Raw", `header "set-cookie" is reserved; use a *http.Cookie field`)
+		"out.Raw", "header \"set-cookie\" is reserved; use a *geta.Cookie[T] field tagged `cookie:\"name\"`")
 	type alone struct {
 		Raw string `header:"Set-Cookie"`
 	}
@@ -76,11 +78,11 @@ func TestEnvelopeHeaderNamesAreChecked(t *testing.T) {
 	}
 	rejects(t, one("/h", get(func(context.Context, *empty) (*headerSchema, error) { return nil, nil })),
 		"an output header takes no schema tag")
+	// A cookie's schema tag constrains its value, as a cookie parameter's.
 	type cookieSchema struct {
-		C *http.Cookie `cookie:"sid" schema:"minLength=1"`
+		C *geta.Cookie[string] `cookie:"sid" schema:"minLength=1"`
 	}
-	rejects(t, one("/h", get(func(context.Context, *empty) (*cookieSchema, error) { return nil, nil })),
-		"a cookie field takes no schema tag")
+	accepts(t, one("/h", get(func(context.Context, *empty) (*cookieSchema, error) { return nil, nil })))
 
 	// Every tchar is accepted.
 	type tchars struct {
@@ -101,8 +103,8 @@ func TestOptionalEnvelopeBodyIsRefused(t *testing.T) {
 }
 
 type envMeta struct {
-	Req     string       `header:"X-Req"`
-	Session *http.Cookie `cookie:"sid"`
+	Req     string               `header:"X-Req"`
+	Session *geta.Cookie[string] `cookie:"sid"`
 }
 
 // stampText promotes time.Time's methods: it is a text type.
@@ -119,7 +121,7 @@ func TestEnvelopeWritesEmbeddedFields(t *testing.T) {
 		Body ok `body:"json"`
 	}
 	a := accepts(t, one("/x", get(func(context.Context, *empty) (*env, error) {
-		return &env{envMeta{"r1", &http.Cookie{Value: "v"}}, ok{true}}, nil
+		return &env{envMeta{"r1", &geta.Cookie[string]{Value: "v"}}, ok{true}}, nil
 	})))
 	rec := do(t, a, http.MethodGet, "/x")
 	if rec.Code != 200 || rec.Header().Get("X-Req") != "r1" || !strings.HasPrefix(rec.Header().Get("Set-Cookie"), "sid=v") ||

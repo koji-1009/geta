@@ -129,7 +129,7 @@ func TestDocAndAnnotationsAreDocumented(t *testing.T) {
 		"limit":   `{"description":"How many to return","in":"query","name":"limit","required":false,"schema":{"default":20,"examples":[10,50],"format":"int64","maximum":100,"minimum":1,"type":"integer"}}`,
 		"sort":    `{"deprecated":true,"in":"query","name":"sort","required":false,"schema":{"default":"asc","deprecated":true,"enum":["asc","desc"],"type":"string"}}`,
 		"X-Trace": `{"description":"A trace id","in":"header","name":"X-Trace","required":false,"schema":{"examples":["abc"],"maxLength":4096,"pattern":"^(?:[^\\x00-\\x20\\x7F](?:[^\\x00-\\x08\\x0A-\\x1F\\x7F]*[^\\x00-\\x20\\x7F])?)?$","type":"string"}}`,
-		"lang":    `{"in":"cookie","name":"lang","required":false,"schema":{"allOf":[{"pattern":"^[\\x20\\x21\\x23-\\x3A\\x3C-\\x5B\\x5D-\\x7E]*$"}],"default":"en","maxLength":4096,"pattern":"^[a-z]{2}$","type":"string"}}`,
+		"lang":    `{"in":"cookie","name":"lang","required":false,"schema":{"default":"en","maxLength":4096,"pattern":"^[a-z]{2}$","type":"string"}}`,
 	} {
 		if params[name] != want {
 			t.Errorf("%s:\n got %s\nwant %s", name, params[name], want)
@@ -227,8 +227,8 @@ func TestDefaultAndExampleMistakesAreRefused(t *testing.T) {
 		VetPaging `doc:"paging"`
 	}
 	type cookieDoc struct {
-		C    *http.Cookie `cookie:"c" doc:"a cookie"`
-		Body ok           `body:"json"`
+		C    *geta.Cookie[string] `cookie:"c" doc:"a cookie"`
+		Body ok                   `body:"json"`
 	}
 	type bodyDoc struct {
 		Body ok `body:"json" doc:"the body"`

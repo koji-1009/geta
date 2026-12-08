@@ -243,6 +243,7 @@
             "required": true,
             "schema": {
               "maxLength": 4096,
+              "minLength": 1,
               "type": "string"
             }
           }
@@ -1348,6 +1349,7 @@
             "required": true,
             "schema": {
               "maxLength": 4096,
+              "minLength": 1,
               "type": "string"
             }
           },
@@ -1586,6 +1588,7 @@
             "required": true,
             "schema": {
               "maxLength": 4096,
+              "minLength": 1,
               "type": "string"
             }
           },
