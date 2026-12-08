@@ -145,7 +145,9 @@ func refClip(s string, n int) string {
 // or not) with a fuzzed Content-Type, Content-Encoding, and Accept-Encoding
 // to an operation taking a JSON body (POST and PATCH), a raw text/csv body,
 // a form, and none (GET and POST), behind geta.Gzip, and holds the answer to
-// the rules: zero bytes are no content (a required body is missing: 400);
+// the rules: zero bytes labeled the raw body's or the form's media type, in
+// no coding, are its empty representation (an empty file, the empty form),
+// and other zero bytes no content (a required body is missing: 400);
 // content to an operation that reads none is a 415 with no Accept or
 // Accept-Encoding; then a coding but identity is a 415 with Accept-Encoding:
 // identity and no Accept; then a media type the body does not take is a 415
@@ -237,6 +239,15 @@ func FuzzContentHeaders(f *testing.F) {
 	f.Add(uint8(2), "application/x-www-form-urlencoded", "", "", []byte("a=1"), uint8(0))
 	f.Add(uint8(2), "application/x-www-form-urlencoded", "", "", []byte("b=1&%zz"), uint8(0))
 	f.Add(uint8(2), "multipart/form-data; boundary=x", "", "", []byte("a=1"), uint8(0))
+	// Zero bytes: the empty representation, of a declared length or none,
+	// and no content with a coding, another media type, or none.
+	f.Add(uint8(1), "text/csv", "", "", []byte{}, uint8(0))
+	f.Add(uint8(1), "TEXT/CSV; charset=utf-8", "identity", "gzip", []byte{}, uint8(0b0001))
+	f.Add(uint8(1), "text/csv", "gzip", "", []byte{}, uint8(0))
+	f.Add(uint8(1), "", "", "", []byte{}, uint8(0))
+	f.Add(uint8(2), "application/x-www-form-urlencoded", "", "", []byte{}, uint8(0b0001))
+	f.Add(uint8(2), "application/x-www-form-urlencoded", "br", "", []byte{}, uint8(0))
+	f.Add(uint8(2), "multipart/form-data; boundary=x", "", "", []byte{}, uint8(0))
 	f.Add(uint8(3), "", "", "gzip", []byte{}, uint8(0))
 	f.Add(uint8(3), "", "", "gzip", []byte("x"), uint8(0b0101))
 	f.Add(uint8(3), "application/json", "gzip", "", []byte("x"), uint8(0b0001))
@@ -286,6 +297,10 @@ func FuzzContentHeaders(f *testing.F) {
 		var accept, acceptEncoding string
 		switch {
 		case len(body) == 0 && path == "/n":
+			want = []int{200}
+		case len(body) == 0 && (path == "/r" || path == "/f") && len(refCodings(ceLines)) == 0 &&
+			refMediaType(req.Header.Get("Content-Type"), taken):
+			// An empty file, or the empty form, whose one field is optional.
 			want = []int{200}
 		case len(body) == 0:
 			want = []int{400}

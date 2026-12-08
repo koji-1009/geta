@@ -52,5 +52,5 @@ func (e *Email) UnmarshalText(b []byte) error {
 
 - `geta.New` refuses a `SchemaFormat` type lacking text methods (`MarshalText`/`AppendText` and `UnmarshalText`), having own JSON methods, or returning "".
 - It may name a format geta's types carry (`date`); your type then holds requests, not geta's check.
-- As header/cookie parameter or output header, its schema states what that place carries.
+- As header parameter or output header, its schema states what a header carries.
 

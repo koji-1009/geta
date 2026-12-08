@@ -125,7 +125,10 @@ func TestFormBinding(t *testing.T) {
 	same(t, violations(t, post("name=a&agree=true&tag=1&tag=2&tag=3")), "body $.tag: array length 3 exceeds maxItems 2")
 	same(t, violations(t, post("name=a&agree=true&b=1&a=2")), "body $.a: unknown field", "body $.b: unknown field")
 	same(t, violations(t, post("name=a;agree=true")), `body $: the form body is malformed: invalid semicolon separator in query`)
-	same(t, violations(t, post("")), "body $: missing required request body")
+	// Zero bytes labeled the form are the empty form, its fields missing;
+	// with no Content-Type they are no body.
+	same(t, violations(t, post("")), "body $.name: missing required field", "body $.agree: missing required field")
+	same(t, violations(t, c.Post("/f?id=1", nil)), "body $: missing required request body")
 }
 
 type optionalFormIn struct {
@@ -144,9 +147,11 @@ func TestOptionalFormBody(t *testing.T) {
 		return &echoed{Got: show(*in.Body)}, nil
 	}
 	c := getatest.New(t, one("/f", geta.Route{Post: geta.Op(http.StatusOK, h, geta.Doc{})}))
-	if g := got(t, c.Form(http.MethodPost, "/f", nil)); g != "none" {
+	if g := got(t, c.Post("/f", nil)); g != "none" {
 		t.Fatal(g)
 	}
+	// The empty form is a form, not none: its required fields are missing.
+	same(t, violations(t, c.Form(http.MethodPost, "/f", nil)), "body $.name: missing required field", "body $.agree: missing required field")
 	if g := got(t, c.Form(http.MethodPost, "/f", url.Values{"name": {"a"}, "agree": {"true"}})); g != "name=a age=nil tags=nil agree=true" {
 		t.Fatal(g)
 	}

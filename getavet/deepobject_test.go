@@ -68,6 +68,16 @@ type CollideIn struct {
 	Min *int   `+"`query:\"filter[min]\"`"+`
 }
 
+type NoMember struct{}
+
+type NoMemberIn struct {
+	F NoMember `+"`query:\"f\"`"+`
+}
+
+type OptionalNoMemberIn struct {
+	F *NoMember `+"`query:\"g\"`"+`
+}
+
 func Build() (*geta.App, error) {
 	return geta.New(geta.Table{Routes: []geta.Entry{
 		{Path: "/a", Route: geta.Route{Get: geta.Op(http.StatusOK, func(context.Context, *SliceIn) (*Out, error) { return nil, nil }, geta.Doc{})}},
@@ -76,6 +86,8 @@ func Build() (*geta.App, error) {
 		{Path: "/d", Route: geta.Route{Get: geta.Op(http.StatusOK, func(context.Context, *SoundIn) (*Out, error) { return nil, nil }, geta.Doc{})}},
 		{Path: "/e", Route: geta.Route{Get: geta.Op(http.StatusOK, func(context.Context, *BadMemberIn) (*Out, error) { return nil, nil }, geta.Doc{})}},
 		{Path: "/f", Route: geta.Route{Get: geta.Op(http.StatusOK, func(context.Context, *CollideIn) (*Out, error) { return nil, nil }, geta.Doc{})}},
+		{Path: "/g", Route: geta.Route{Get: geta.Op(http.StatusOK, func(context.Context, *NoMemberIn) (*Out, error) { return nil, nil }, geta.Doc{})}},
+		{Path: "/h", Route: geta.Route{Get: geta.Op(http.StatusOK, func(context.Context, *OptionalNoMemberIn) (*Out, error) { return nil, nil }, geta.Doc{})}},
 	}})
 }
 
@@ -87,5 +99,7 @@ var _ = Sound{}.hidden
 		`F: schema tag "maxLength=3" on a struct type`,
 		`Cursor: schema keyword maxLength: "abc" is not a non-negative integer`,
 		`Min binds query parameter "filter[min]", which deepObject "filter" (F) also binds`,
+		`F: deepObject "f" has no member; an empty object is sent as no key, so it never carries a value`,
+		`F: deepObject "g" has no member; an empty object is sent as no key, so it never carries a value`,
 	})
 }

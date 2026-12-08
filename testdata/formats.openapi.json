@@ -382,6 +382,7 @@
                 "type": "string"
               },
               "maxItems": 8192,
+              "minItems": 1,
               "type": "array"
             }
           },
@@ -410,7 +411,6 @@
             "schema": {
               "format": "json-pointer",
               "maxLength": 4096,
-              "pattern": "^[\\x20\\x21\\x23-\\x3A\\x3C-\\x5B\\x5D-\\x7E]*$",
               "type": "string"
             }
           },

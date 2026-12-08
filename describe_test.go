@@ -199,7 +199,7 @@ func TestFailureDescriptionMistakesAreRefused(t *testing.T) {
 		Detail int `json:"detail"`
 	}
 	type withCookie struct {
-		Session *http.Cookie `cookie:"sid"`
+		Session *geta.Cookie[string] `cookie:"sid"`
 	}
 	type withStatus struct {
 		Status int `status:"200"`

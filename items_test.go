@@ -107,7 +107,7 @@ func TestElementKeywordsHoldEachElement(t *testing.T) {
 		"body $.day[1]: 8 is greater than maximum 7")
 
 	// The document states each element's keywords, beside the backstops and
-	// what a header's element carries.
+	// what a header's element carries, and a required list's one value.
 	d := doc(t, c.App())
 	params := map[string]any{}
 	for _, path := range []string{"/q", "/h"} {
@@ -117,7 +117,7 @@ func TestElementKeywordsHoldEachElement(t *testing.T) {
 	}
 	for name, want := range map[string]map[string]any{
 		"feature": {"type": "array", "maxItems": 3, "items": map[string]any{"type": "string", "enum": []any{"dark", "wide"}}},
-		"size": {"type": "array", "maxItems": 8192, "items": map[string]any{"type": "integer", "minimum": 1, "maximum": 127,
+		"size": {"type": "array", "minItems": 1, "maxItems": 8192, "items": map[string]any{"type": "integer", "minimum": 1, "maximum": 127,
 			"multipleOf": 2}},
 		"X-Feature": {"type": "array", "maxItems": 8192, "items": map[string]any{"type": "string", "enum": []any{"dark", "wide mode"}}},
 		"X-Code": {"type": "array", "maxItems": 8192, "items": map[string]any{"type": "string", "maxLength": 3,
@@ -132,7 +132,7 @@ func TestElementKeywordsHoldEachElement(t *testing.T) {
 		t.Error(g)
 	}
 	if g := compact(t, at(t, d, "paths", "/f", "post", "requestBody", "content", "application/x-www-form-urlencoded", "schema", "properties", "day")); g !=
-		compact(t, map[string]any{"type": "array", "maxItems": 8192, "items": map[string]any{"type": "integer", "format": "int64", "minimum": 1, "maximum": 7}}) {
+		compact(t, map[string]any{"type": "array", "minItems": 1, "maxItems": 8192, "items": map[string]any{"type": "integer", "format": "int64", "minimum": 1, "maximum": 7}}) {
 		t.Error(g)
 	}
 }

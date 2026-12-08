@@ -351,7 +351,7 @@ func (r *registry) unionCodec(t reflect.Type) (*codec, error) {
 				t, k.t, k.tag, u.disc, d.errs[0].Message)
 		}
 		c.variants = append(c.variants, variantCodec{k.tag, vc})
-		s.OneOf = append(s.OneOf, vc.use())
+		s.OneOf, s.tags = append(s.OneOf, vc.use()), append(s.tags, k.tag)
 		s.Mapping[k.tag] = componentRef + vc.name
 	}
 	c.schema = s

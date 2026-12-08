@@ -130,13 +130,13 @@ func (*badText) UnmarshalText([]byte) error  { return nil }
 // whichever field failed; headers middleware set stay.
 func TestAFailedEnvelopeLeavesNoHeaders(t *testing.T) {
 	type env struct {
-		Total int          `header:"X-Total"`
-		First *http.Cookie `cookie:"a"`
-		Bad   *http.Cookie `cookie:"b"`
-		Body  item         `body:"json"`
+		Total int                  `header:"X-Total"`
+		First *geta.Cookie[string] `cookie:"a"`
+		Bad   *geta.Cookie[string] `cookie:"b"`
+		Body  item                 `body:"json"`
 	}
 	h := func(context.Context, *empty) (*env, error) {
-		return &env{Total: 1, First: &http.Cookie{Value: "ok"}, Bad: &http.Cookie{Value: "x;y"}, Body: item{Name: "n", Price: 1}}, nil
+		return &env{Total: 1, First: &geta.Cookie[string]{Value: "ok"}, Bad: &geta.Cookie[string]{Value: "v", Path: "/x;y"}, Body: item{Name: "n", Price: 1}}, nil
 	}
 	mark := geta.Use(func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -159,15 +159,15 @@ func TestAFailedEnvelopeLeavesNoHeaders(t *testing.T) {
 // commit fails before any byte is written.
 func TestLargeEnvelopes(t *testing.T) {
 	type env struct {
-		Total   int          `header:"X-Total"`
-		Bad     *badText     `header:"X-Bad"`
-		Session *http.Cookie `cookie:"s"`
-		Body    largeList    `body:"json"`
+		Total   int                  `header:"X-Total"`
+		Bad     *badText             `header:"X-Bad"`
+		Session *geta.Cookie[string] `cookie:"s"`
+		Body    largeList            `body:"json"`
 	}
 	large := largeOf(8192, false)
 	bad := false
 	h := func(context.Context, *empty) (*env, error) {
-		e := &env{Total: len(large.Items), Session: &http.Cookie{Value: "v"}, Body: *large}
+		e := &env{Total: len(large.Items), Session: &geta.Cookie[string]{Value: "v"}, Body: *large}
 		if bad {
 			e.Bad = &badText{}
 		}

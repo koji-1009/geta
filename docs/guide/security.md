@@ -54,6 +54,7 @@ oauth2: `geta.Scheme{Name: "oauth", Type: "oauth2", Flows: &geta.OAuthFlows{Auth
 
 `examples/auth`: cookie sessions. `examples/bookmarks`: a single-page app on another origin:
 
+- The session token: set through an envelope's `*geta.Cookie[string]` field, whose `schema` tag states the token's form (`pattern=^[0-9a-f]{32}$` in both examples), and read back with `r.Cookie` in the gate. A token of cookie-octets with no `%` (hex, base64url) is sent as set; any other Value is percent-encoded on the way out ([Output envelopes](outputs.md#output-envelopes)), and a gate reading such a Value decodes it with `url.PathUnescape`. Logout removes it with `MaxAge: -1`.
 - CSRF: `http.CrossOriginProtection` beside `geta.CORS` with `AllowCredentials`.
 - Client address behind proxies: `X-Forwarded-For` read from the right, trusted prefixes only, keying its own rate limiter.
 - Idempotency: `Idempotency-Key` header parameter on a POST; retries get the stored result.

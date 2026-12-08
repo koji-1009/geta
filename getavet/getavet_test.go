@@ -328,7 +328,8 @@ func Build() (*geta.App, error) {
 
 // An unexported member is not part of the JSON form, so its schema tag and
 // type are not read, as geta.New does not read them; a schema tag on an
-// output header or cookie is refused, as geta.New refuses it.
+// output header is refused, and one on a cookie is judged against the
+// cookie's value type, as geta.New does.
 func TestUnexportedMembersAndOutputHeaders(t *testing.T) {
 	out, err := vetModule(t, map[string]string{
 		"lib/lib.go": `package lib
@@ -358,7 +359,7 @@ type In struct {
 
 type Env struct {
 	Count  int          ` + "`header:\"X-Count\" schema:\"minimum=1\"`" + `
-	Session *http.Cookie ` + "`cookie:\"sid\" schema:\"maxLength=3\"`" + `
+	Session *geta.Cookie[int] ` + "`cookie:\"sid\" schema:\"maxLength=3\"`" + `
 	Body    Body         ` + "`body:\"json\"`" + `
 }
 
@@ -378,7 +379,7 @@ var _ = Body{}.deep
 	lines := strings.Split(strings.TrimSpace(out), "\n")
 	for _, want := range []string{
 		"Count: an output header takes no schema tag",
-		"Session: a cookie field takes no schema tag",
+		"Session: schema keyword maxLength applies to string, not integer",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q in:\n%s", want, out)
@@ -415,10 +416,17 @@ type Env struct {
 	A      string       ` + "`header:\"X-A\"`" + `
 	A2     string       ` + "`header:\"x-a\"`" + `
 	List   []string     ` + "`header:\"X-List\"`" + `
-	S1     *http.Cookie ` + "`cookie:\"sid\"`" + `
-	S2     *http.Cookie ` + "`cookie:\"sid\"`" + `
-	BadC   *http.Cookie ` + "`cookie:\"a b\"`" + `
+	S1     *geta.Cookie[string] ` + "`cookie:\"sid\"`" + `
+	S2     *geta.Cookie[string] ` + "`cookie:\"sid\"`" + `
+	BadC   *geta.Cookie[string] ` + "`cookie:\"a b\"`" + `
 	Str    string       ` + "`cookie:\"c\"`" + `
+	HC     *http.Cookie ` + "`cookie:\"hc\"`" + `
+	NP     geta.Cookie[string] ` + "`cookie:\"np\"`" + `
+	SL     *geta.Cookie[[]int] ` + "`cookie:\"sl\"`" + `
+	ST     *geta.Cookie[Body] ` + "`cookie:\"st\"`" + `
+	PV     *geta.Cookie[*string] ` + "`cookie:\"pv\"`" + `
+	Def    *geta.Cookie[string] ` + "`cookie:\"def\" schema:\"default=a\"`" + `
+	CDoc   *geta.Cookie[string] ` + "`cookie:\"cdoc\" doc:\"the cookie\"`" + `
 	Body   *Body        ` + "`body:\"json\"`" + `
 	X      Body         ` + "`body:\"xml\"`" + `
 	Loose  int
@@ -471,7 +479,14 @@ func Build() (*geta.App, error) {
 		`List: header "X-List" has unsupported type []string`,
 		`S2: empty or repeated cookie name "sid"`,
 		`BadC: "a b" is not a valid cookie name`,
-		`Str: a cookie field has type *http.Cookie, not string`,
+		`Str: a cookie field has type *geta.Cookie[T], T a cookie parameter's type, not string`,
+		`HC: a cookie field has type *geta.Cookie[T], T a cookie parameter's type, not *http.Cookie`,
+		`NP: a cookie field has type *geta.Cookie[T], T a cookie parameter's type, not geta.Cookie[string]`,
+		`SL: cookie "sl" has unsupported type []int; a cookie parameter of that type could not read it back`,
+		`ST: cookie "st" has unsupported type lib.Body; a cookie parameter of that type could not read it back`,
+		`PV: type *string has no JSON form geta can derive (ptr)`,
+		`Def: an output cookie takes no default`,
+		`CDoc: a cookie field takes no doc tag`,
 		`Body: the body field is a pointer; use lib.Body`,
 		`X: unknown body tag "xml"`,
 		`Loose: an envelope field needs a header, cookie, or body tag`,
@@ -554,7 +569,7 @@ func Build() (*geta.App, error) {
 		"Paging: an embedded struct takes no schema tag",
 		"auth: an embedded struct takes no schema tag",
 		"Limit: schema keyword maxLength applies to string, not integer",
-		`Raw: header "set-cookie" is reserved; use a *http.Cookie field`,
+		`Raw: header "set-cookie" is reserved; use a *geta.Cookie[T] field`,
 		"Body: an output body takes no schema tag",
 	} {
 		if !strings.Contains(out, want) {

@@ -698,7 +698,11 @@ func TestRawBodyRules(t *testing.T) {
 	if res := c.Content(http.MethodPost, "/opt", "text/csv", []byte("a,b")); res.Status != 200 || res.JSON[rqRawOut]().Got != "a,b" {
 		t.Fatal(res.Status, res.Text())
 	}
-	if res := c.Content(http.MethodPost, "/opt", "text/csv", nil); res.Status != 200 || res.JSON[rqRawOut]().Got != "<nil>" {
+	// Zero bytes of the media type are an empty file; no content is none.
+	if res := c.Content(http.MethodPost, "/opt", "text/csv", nil); res.Status != 200 || res.JSON[rqRawOut]().Got != "" {
+		t.Fatal(res.Status, res.Text())
+	}
+	if res := c.Post("/opt", nil); res.Status != 200 || res.JSON[rqRawOut]().Got != "<nil>" {
 		t.Fatal(res.Status, res.Text())
 	}
 	if p := c.Content(http.MethodPost, "/read", "text/csv", bytes.Repeat([]byte("x"), 17)).Problem(); p.Status != 413 || p.Detail != "the request body exceeds 16 bytes" {

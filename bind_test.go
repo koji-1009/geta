@@ -97,7 +97,11 @@ func TestQueryBinding(t *testing.T) {
 	same(t, violations(t, c.Get("/x")), "query q: missing required parameter")
 	same(t, violations(t, c.Get("/x?q=a&limit=0")), "query limit: 0 is less than minimum 1")
 	same(t, violations(t, c.Get("/x?q=a&limit=x")), "query limit: expected integer, got string")
-	same(t, violations(t, c.Get("/x?q=a&limit=1.0")), "query limit: expected integer, got string")
+	same(t, violations(t, c.Get("/x?q=a&limit=1.5")), "query limit: expected integer, got string")
+	// 1.0 has no fractional part: an integer, as JSON Schema counts one.
+	if g := got(t, c.Get("/x?q=hi&limit=1.0")); g != `{"Limit":1,"Q":"hi","Tags":null,"Strict":null,"Ratio":null}` {
+		t.Fatalf("%s", g)
+	}
 	same(t, violations(t, c.Get("/x?q=a&q=b")), "query q: given 2 times, but takes one value")
 	same(t, violations(t, c.Get("/x?q=a&tag=1&tag=2&tag=3")), "query tag: array length 3 exceeds maxItems 2")
 	same(t, violations(t, c.Get("/x?q=a&strict=yes")), "query strict: expected boolean, got string")
@@ -395,11 +399,11 @@ func TestWithLimitsRefusesAZeroCap(t *testing.T) {
 
 // An envelope carries headers and cookies beside its body.
 type created struct {
-	Location string       `header:"Location"`
-	Version  *int         `header:"X-Version"`
-	Session  *http.Cookie `cookie:"sid"`
-	Theme    *http.Cookie `cookie:"theme"`
-	Body     item         `body:"json"`
+	Location string               `header:"Location"`
+	Version  *int                 `header:"X-Version"`
+	Session  *geta.Cookie[string] `cookie:"sid"`
+	Theme    *geta.Cookie[string] `cookie:"theme"`
+	Body     item                 `body:"json"`
 }
 
 func TestEnvelope(t *testing.T) {
@@ -407,7 +411,7 @@ func TestEnvelope(t *testing.T) {
 		if err := in.Check("", time.Time{}); err != nil {
 			return nil, err
 		}
-		sid := &http.Cookie{Value: "abc", Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode, MaxAge: 3600}
+		sid := &geta.Cookie[string]{Value: "abc", Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode, MaxAge: 3600}
 		return &created{Location: "/items/1", Session: sid, Body: item{Name: "a", Price: 1}}, nil
 	}
 	c := getatest.New(t, one("/x", geta.Route{Post: geta.Op(http.StatusCreated, h, geta.Doc{})}))
@@ -423,20 +427,19 @@ func TestEnvelope(t *testing.T) {
 	}
 }
 
-// A cookie net/http's Cookie.Valid refuses is never written: the response
-// is a 500, so no attribute can be smuggled into the header.
+// A cookie net/http's Cookie.Valid refuses, once its Value is
+// percent-encoded, is never written: the response is a 500, so no attribute
+// can be smuggled into the header. Nor is a Value that is not UTF-8, which a
+// cookie parameter would refuse on every request.
 func TestInvalidCookieIsADefect(t *testing.T) {
 	type out struct {
-		C *http.Cookie `cookie:"sid"`
+		C *geta.Cookie[string] `cookie:"sid"`
 	}
-	for _, ck := range []*http.Cookie{
-		{Value: "b; Path=/evil"},
-		{Value: "b\r\nSet-Cookie: c=d"},
-		{Value: `b\c`},
+	for _, ck := range []*geta.Cookie[string]{
+		{Value: "a\xffb"},
 		{Value: "v", Domain: "x;y"},
 		{Value: "v", Path: "/x\r\n"},
 		{Value: "v", Partitioned: true},
-		{Name: "other", Value: "v"},
 	} {
 		h := func(ctx context.Context, in *write) (*out, error) {
 			if err := in.Check("", time.Time{}); err != nil {
@@ -453,31 +456,78 @@ func TestInvalidCookieIsADefect(t *testing.T) {
 
 func TestRejectsInvalidCookieField(t *testing.T) {
 	type badName struct {
-		C *http.Cookie `cookie:"a b"`
+		C *geta.Cookie[string] `cookie:"a b"`
 	}
 	rejects(t, one("/x", get(func(context.Context, *empty) (*badName, error) { return nil, nil })), `"a b" is not a valid cookie name`)
 	type notPointer struct {
-		C http.Cookie `cookie:"sid"`
+		C geta.Cookie[string] `cookie:"sid"`
 	}
-	rejects(t, one("/x", get(func(context.Context, *empty) (*notPointer, error) { return nil, nil })), "a cookie field has type *http.Cookie")
+	rejects(t, one("/x", get(func(context.Context, *empty) (*notPointer, error) { return nil, nil })),
+		"notPointer.C: a cookie field has type *geta.Cookie[T], T a cookie parameter's type, not geta.Cookie[string]")
+	type sliceValue struct {
+		C *geta.Cookie[[]string] `cookie:"sid"`
+	}
+	rejects(t, one("/x", get(func(context.Context, *empty) (*sliceValue, error) { return nil, nil })),
+		`sliceValue.C: cookie "sid" has unsupported type []string`)
+	type pointerValue struct {
+		C *geta.Cookie[*string] `cookie:"sid"`
+	}
+	rejects(t, one("/x", get(func(context.Context, *empty) (*pointerValue, error) { return nil, nil })),
+		"pointerValue.C: type *string has no JSON form geta can derive (ptr)")
+	type withDefault struct {
+		C *geta.Cookie[string] `cookie:"sid" schema:"default=a"`
+	}
+	rejects(t, one("/x", get(func(context.Context, *empty) (*withDefault, error) { return nil, nil })),
+		"withDefault.C: an output cookie takes no default")
+	type badTag struct {
+		C *geta.Cookie[int] `cookie:"sid" schema:"minLength=1"`
+	}
+	rejects(t, one("/x", get(func(context.Context, *empty) (*badTag, error) { return nil, nil })),
+		"badTag.C: schema keyword minLength applies to string, not integer")
 }
 
-func TestCookieAttributesRender(t *testing.T) {
+// An envelope's cookie field is a *geta.Cookie[T]; a *http.Cookie, whose
+// Value is untyped text, is refused, and the message names the type to use.
+func TestHTTPCookieFieldIsRefused(t *testing.T) {
 	type out struct {
 		C *http.Cookie `cookie:"sid"`
 	}
-	exp := time.Date(2021, 6, 9, 10, 18, 14, 0, time.UTC)
-	h := func(ctx context.Context, in *write) (*out, error) {
-		if err := in.Check("", time.Time{}); err != nil {
-			return nil, err
-		}
-		return &out{C: &http.Cookie{Name: "sid", Value: "abc", MaxAge: 3600, Expires: exp, Domain: "example.com",
-			Path: "/app", Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode}}, nil
+	rejects(t, one("/x", get(func(context.Context, *empty) (*out, error) { return nil, nil })),
+		"out.C: a cookie field has type *geta.Cookie[T], T a cookie parameter's type, not *http.Cookie")
+}
+
+// Every attribute set on a geta.Cookie is written; a MaxAge below zero
+// removes the cookie, with an empty value.
+func TestCookieAttributesRender(t *testing.T) {
+	type out struct {
+		C *geta.Cookie[string] `cookie:"sid" schema:"minLength=3"`
 	}
-	res := getatest.New(t, one("/x", geta.Route{Post: geta.Op(http.StatusNoContent, h, geta.Doc{})})).Post("/x", nil)
-	want := "sid=abc; Path=/app; Domain=example.com; Expires=Wed, 09 Jun 2021 10:18:14 GMT; Max-Age=3600; HttpOnly; Secure; SameSite=Strict"
-	if res.Header.Get("Set-Cookie") != want {
-		t.Fatalf("%q", res.Header.Get("Set-Cookie"))
+	exp := time.Date(2021, 6, 9, 10, 18, 14, 0, time.UTC)
+	for _, c := range []struct {
+		ck   *geta.Cookie[string]
+		want string
+	}{
+		{&geta.Cookie[string]{Value: "abc", MaxAge: 3600, Expires: exp, Domain: "example.com",
+			Path: "/app", Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode},
+			"sid=abc; Path=/app; Domain=example.com; Expires=Wed, 09 Jun 2021 10:18:14 GMT; Max-Age=3600; HttpOnly; Secure; SameSite=Strict"},
+		{&geta.Cookie[string]{Value: "abc", Path: "/", Secure: true, SameSite: http.SameSiteNoneMode, Partitioned: true},
+			"sid=abc; Path=/; Secure; SameSite=None; Partitioned"},
+		{&geta.Cookie[string]{Value: "abc", SameSite: http.SameSiteLaxMode},
+			"sid=abc; SameSite=Lax"},
+		// The removal's empty value is not held to minLength.
+		{&geta.Cookie[string]{Path: "/", MaxAge: -1}, "sid=; Path=/; Max-Age=0"},
+		{&geta.Cookie[string]{Value: "ignored", Path: "/", MaxAge: -1}, "sid=; Path=/; Max-Age=0"},
+	} {
+		h := func(ctx context.Context, in *write) (*out, error) {
+			if err := in.Check("", time.Time{}); err != nil {
+				return nil, err
+			}
+			return &out{C: c.ck}, nil
+		}
+		res := getatest.New(t, one("/x", geta.Route{Post: geta.Op(http.StatusNoContent, h, geta.Doc{})})).Post("/x", nil)
+		if got := res.Header.Values("Set-Cookie"); res.Status != 204 || len(got) != 1 || got[0] != c.want {
+			t.Errorf("%+v: %d %q, want %q", c.ck, res.Status, got, c.want)
+		}
 	}
 }
 

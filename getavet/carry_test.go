@@ -5,9 +5,10 @@ import (
 	"testing"
 )
 
-// An enum member a header or a cookie parameter cannot carry, and a leap
-// second as a time.Time's, are reported with geta.New's text; a DateTime
-// takes a leap second, and a query parameter any string.
+// An enum member a header parameter cannot carry, and a leap second as a
+// time.Time's, are reported with geta.New's text; a DateTime takes a leap
+// second, and a query or a cookie parameter, both percent-decoded, any
+// string.
 func TestUncarriedValues(t *testing.T) {
 	out, err := vetModule(t, map[string]string{
 		"lib/lib.go": `package lib
@@ -49,7 +50,6 @@ func Build() (*geta.App, error) {
 	}
 	wants := []string{
 		`Mode: header parameter "X-Mode": enum member " b" is not a valid header field value`,
-		`Token: cookie parameter "token": enum member "b;c" is not a valid cookie value`,
 		`Stamp: enum member "2016-12-31T23:59:60Z" is a leap second, which a time.Time does not hold`,
 	}
 	for _, want := range wants {

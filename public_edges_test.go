@@ -149,8 +149,12 @@ func TestVetRulesOnMalformedInput(t *testing.T) {
 		!strings.Contains(err.Error(), `a body:"form" field has type string, not a struct`) {
 		t.Errorf("form body: %v", err)
 	}
-	if _, err := vet.CheckInputField(field(`cookie:"c" schema:"enum=é|a"`, "string"), map[string]string{}); err == nil ||
-		!strings.Contains(err.Error(), `enum member "é" is not a valid cookie value`) {
+	if _, err := vet.CheckInputField(field(`header:"X-C" schema:"enum=a| b"`, "string"), map[string]string{}); err == nil ||
+		!strings.Contains(err.Error(), `enum member " b" is not a valid header field value`) {
+		t.Errorf("header enum: %v", err)
+	}
+	// A cookie, percent-decoded, carries any member.
+	if _, err := vet.CheckInputField(field(`cookie:"c" schema:"enum=é|a;b| c"`, "string"), map[string]string{}); err != nil {
 		t.Errorf("cookie enum: %v", err)
 	}
 	for _, tag := range []string{`query:"q" schema:"bogus=1"`, `query:"q" schema:"maxLength=1,default=abc"`} {

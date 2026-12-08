@@ -109,10 +109,15 @@ func inCase[In any](name, kind string) refusalCase {
 		geta.Op(http.StatusOK, func(context.Context, *In) (*ok, error) { return nil, nil }, geta.Doc{}), kind}
 }
 
+// describeField describes f with kind as its Kind, or, for a geta.Cookie
+// field, as its value's kind.
 func describeField(f reflect.StructField, kind string) vet.Field {
-	return vet.Field{Name: f.Name, Exported: f.IsExported(), Embedded: f.Anonymous, Tag: f.Tag, Type: f.Type.String(),
-		Pointer: f.Type.Kind() == reflect.Pointer, Struct: f.Type.Kind() == reflect.Struct,
-		Cookie: f.Type == reflect.TypeFor[*http.Cookie](), Kind: kind}
+	vf := vet.Field{Name: f.Name, Exported: f.IsExported(), Embedded: f.Anonymous, Tag: f.Tag, Type: f.Type.String(),
+		Pointer: f.Type.Kind() == reflect.Pointer, Struct: f.Type.Kind() == reflect.Struct, Kind: kind}
+	if of := vet.FieldOf(f); of.Cookie {
+		vf.Cookie, vf.CookieValue, vf.CookieKind, vf.Kind = true, of.CookieValue, kind, ""
+	}
+	return vf
 }
 
 // refusal runs check over c's fields, as getavet does, and requires that
@@ -188,15 +193,33 @@ func TestEnvelopeRefusalsAreCheckEnvelopeFields(t *testing.T) {
 			F []string `header:"X-List"`
 		}]("header type", "[]string"),
 		outCase[struct {
-			A *http.Cookie `cookie:"sid"`
-			F *http.Cookie `cookie:"sid"`
+			A *geta.Cookie[string] `cookie:"sid"`
+			F *geta.Cookie[string] `cookie:"sid"`
 		}]("repeated cookie", ""),
 		outCase[struct {
-			F *http.Cookie `cookie:"a b"`
+			F *geta.Cookie[string] `cookie:"a b"`
 		}]("invalid cookie name", ""),
 		outCase[struct {
 			F string `cookie:"sid"`
 		}]("cookie type", ""),
+		outCase[struct {
+			F *http.Cookie `cookie:"sid"`
+		}]("http.Cookie", ""),
+		outCase[struct {
+			F geta.Cookie[string] `cookie:"sid"`
+		}]("cookie not a pointer", ""),
+		outCase[struct {
+			F *geta.Cookie[[]int] `cookie:"sid"`
+		}]("cookie value type", "[]int"),
+		outCase[struct {
+			F *geta.Cookie[vetBody] `cookie:"sid"`
+		}]("cookie struct value", "struct"),
+		outCase[struct {
+			F *geta.Cookie[string] `cookie:"sid" schema:"default=a"`
+		}]("cookie default", ""),
+		outCase[struct {
+			F *geta.Cookie[string] `cookie:"sid" doc:"the session"`
+		}]("cookie doc", ""),
 		outCase[struct {
 			F *vetBody `body:"json"`
 		}]("pointer body", ""),
@@ -292,16 +315,17 @@ func TestVetFieldAcceptsWhatNewAccepts(t *testing.T) {
 		note  string
 	}
 	type out struct {
-		N       int          `header:"X-N"`
-		Session *http.Cookie `cookie:"sid"`
-		Body    vetBody      `body:"json"`
+		N       int                  `header:"X-N"`
+		Session *geta.Cookie[string] `cookie:"sid" schema:"minLength=1"`
+		Count   *geta.Cookie[int]    `cookie:"count"`
+		Body    vetBody              `body:"json"`
 		note    string
 	}
 	_ = in{}.note
 	_ = out{}.note
 	accepts(t, one("/x/{id}", geta.Route{Post: geta.Op(http.StatusOK,
 		func(context.Context, *in) (*out, error) { return nil, nil }, geta.Doc{})}))
-	kinds := map[string]string{"ID": "string", "Tags": "[]string", "Token": "text", "N": "int"}
+	kinds := map[string]string{"ID": "string", "Tags": "[]string", "Token": "text", "N": "int", "Session": "string", "Count": "int"}
 	seenIn := map[string]string{}
 	var walk func(reflect.Type)
 	walk = func(st reflect.Type) {

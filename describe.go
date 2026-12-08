@@ -315,7 +315,8 @@ func checkProblem(d *decoder, m map[string]any) {
 		{"detail", "string"}, {"instance", "string"}, {"errors", "array"}, {"omitted", "integer"},
 	} {
 		if v, ok := m[f.name]; ok {
-			if got := jsonType(v); got != f.want {
+			// Any number with a zero fractional part is an integer (isIntegral).
+			if got := jsonType(v); got != f.want && !(f.want == "integer" && got == "number" && isIntegral(string(v.(number)))) {
 				d.fail("$."+f.name, "expected %s, got %s", f.want, got)
 			}
 		}

@@ -47,7 +47,7 @@ type OwnOmitted struct {
 }
 
 type WithCookie struct {
-	Session *http.Cookie `+"`cookie:\"sid\"`"+`
+	Session *geta.Cookie[string] `+"`cookie:\"sid\"`"+`
 }
 
 type ListBody struct {

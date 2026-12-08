@@ -43,10 +43,11 @@ type PostIn struct {
 	Body Credentials `body:"json"`
 }
 
-// LoggedIn sets the session cookie and says who logged in.
+// LoggedIn sets the session cookie and says who logged in. The cookie's
+// schema states the id's form, 32 hex digits, in the document.
 type LoggedIn struct {
-	Session *http.Cookie `cookie:"sid"`
-	Body    User         `body:"json"`
+	Session *geta.Cookie[string] `cookie:"sid" schema:"pattern=^[0-9a-f]{32}$"`
+	Body    User                 `body:"json"`
 }
 
 type User struct {

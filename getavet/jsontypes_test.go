@@ -138,7 +138,7 @@ type Stamp struct {
 type meta struct {
 	Req string       ` + "`header:\"X-Req\"`" + `
 	CT  *string      ` + "`header:\"Content-Type\"`" + `
-	SID *http.Cookie ` + "`cookie:\"sid\"`" + `
+	SID *geta.Cookie[string] ` + "`cookie:\"sid\"`" + `
 }
 
 type In struct {

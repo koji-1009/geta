@@ -305,6 +305,9 @@ var fastSeeds = []string{
 	`{"leaf":{"s":"abc","e":"b"},"list":[{"s":"a"}]}`,
 	`{"leaf":{"s":"abc"},"list":[{"s":"a"}],"set":[{"s":"a"}, {"b":true,"s":"a"}],"nums":[1,2.5]}`,
 	`{"leaf":{"s":"abc","f32b":0.1,"big":9007199254740990,"o":{"a":1}},"list":[{"s":"a"}],"ints":[9007199254740992,9007199254740993]}`,
+	// Integers written with a fraction or an exponent, and -0.
+	`{"leaf":{"s":"abc","i8":-1.28e2,"u16":2.0,"u":-0,"i32":-2147483648.0,"u64":1.8446744073709551615e19,"cnt":65535e0,` +
+		`"big":9.00719925474099e15,"m":{"k":1.0}},"list":[{"s":"a"}],"x":3e0,"many":{"A":1.0,"J":-0}}`,
 	// Invalid from here on.
 	`{"leaf":{"s":"abc","f32b":0.10000000000000001},"list":[{"s":"a"}]}`,
 	`{"leaf":{"s":"abc","f32b":-0.1},"list":[{"s":"a"}]}`,
@@ -321,8 +324,9 @@ var fastSeeds = []string{
 	`{"leaf":{"s":"abc"},"list":[{"s":"a"}],"leaf":{"s":"abc"}}`,
 	`{"leaf":{"s":"abc","i8":3},"list":[{"s":"a"}]}`,
 	`{"leaf":{"s":"abc","i8":128},"list":[{"s":"a"}]}`,
-	`{"leaf":{"s":"abc","u":-0},"list":[{"s":"a"}]}`,
+	`{"leaf":{"s":"abc","u":-1e0},"list":[{"s":"a"}]}`,
 	`{"leaf":{"s":"abc","u16":1.0},"list":[{"s":"a"}]}`,
+	`{"leaf":{"s":"abc","i8":2.5},"list":[{"s":"a"}]}`,
 	`{"leaf":{"s":"abc","f32":1e40},"list":[{"s":"a"}]}`,
 	`{"leaf":{"s":"abc","t":"2026-07-18T9:30:00Z"},"list":[{"s":"a"}]}`,
 	`{"leaf":{"s":"abc","t":"2026-07-18T09:30:00+24:00"},"list":[{"s":"a"}]}`,
@@ -368,7 +372,8 @@ var keywordSeeds = map[string]bool{
 	`{"leaf":{"s":"abc","nfe":0.50},"list":[{"s":"a"}]}`:                                          true,
 	`{"leaf":{"s":"abc","ne":9007199254740992},"list":[{"s":"a"}]}`:                               false,
 	`{"leaf":{"s":"abc","ne":2},"list":[{"s":"a"}]}`:                                              false,
-	`{"leaf":{"s":"abc","ne":3.0},"list":[{"s":"a"}]}`:                                            false,
+	`{"leaf":{"s":"abc","ne":3.0},"list":[{"s":"a"}]}`:                                            true,
+	`{"leaf":{"s":"abc","ne":3.5},"list":[{"s":"a"}]}`:                                            false,
 	`{"leaf":{"s":"abc","nfe":0.50000000000000001},"list":[{"s":"a"}]}`:                           false,
 	`{"leaf":{"s":"abc","nfe":"0.5"},"list":[{"s":"a"}]}`:                                         false,
 	`{"leaf":{"s":"abc","nl":null,"nr":null,"nn":[null,1]},"list":[{"s":"a"}]}`:                   true,
@@ -396,9 +401,32 @@ var keywordSeeds = map[string]bool{
 	`{"leaf":{"s":"abc","dp":null},"list":[{"s":"a"}]}`:                                                   false,
 	// Number enums, by value as written.
 	`{"leaf":{"s":"abc","nfe":5e-1,"ne":-1},"list":[{"s":"a"}]}`: true,
-	`{"leaf":{"s":"abc","ne":3e0},"list":[{"s":"a"}]}`:           false,
-	`{"leaf":{"s":"abc","ne":-1.0},"list":[{"s":"a"}]}`:          false,
+	`{"leaf":{"s":"abc","ne":3e0},"list":[{"s":"a"}]}`:           true,
+	`{"leaf":{"s":"abc","ne":-1.0},"list":[{"s":"a"}]}`:          true,
 	`{"leaf":{"s":"abc","nfe":-0.5},"list":[{"s":"a"}]}`:         false,
+	// Integers in any form with no fractional part, held to the keywords by
+	// their exact value.
+	`{"leaf":{"s":"abc","ne":9.007199254740993e15,"big":9007199254740990.0},"list":[{"s":"a"}]}`: true,
+	`{"leaf":{"s":"abc","ne":90071992547409930e-1,"i8":1.0e1,"u16":2e0},"list":[{"s":"a"}]}`:     true,
+	`{"leaf":{"s":"abc","ne":9007199254740992.0},"list":[{"s":"a"}]}`:                            false,
+	`{"leaf":{"s":"abc","big":9.007199254740993e15},"list":[{"s":"a"}]}`:                         false,
+	`{"leaf":{"s":"abc","big":9007199254740991.0},"list":[{"s":"a"}]}`:                           false,
+	`{"leaf":{"s":"abc","i8":3e0},"list":[{"s":"a"}]}`:                                           false,
+	`{"leaf":{"s":"abc","u16":1e0},"list":[{"s":"a"}]}`:                                          false,
+	`{"leaf":{"s":"abc","dn":2.0,"dm":{"x":{"b":1.0}},"ds":[{"b":-2e0}]},"list":[{"s":"a"}]}`:    true,
+	`{"leaf":{"s":"abc","dn":0.0},"list":[{"s":"a"}]}`:                                           false,
+	`{"leaf":{"s":"abc","nn":[1.0,null,-1.28e2],"m":{"k":-0}},"list":[{"s":"a"}]}`:               true,
+	`{"leaf":{"s":"abc","nn":[1.28e2]},"list":[{"s":"a"}]}`:                                      false,
+	`{"leaf":{"s":"abc"},"list":[{"s":"a"}],"ints":[1,1.0]}`:                                     false,
+	`{"leaf":{"s":"abc"},"list":[{"s":"a"}],"ints":[9007199254740992,9007199254740993.0]}`:       true,
+	`{"leaf":{"s":"abc"},"list":[{"s":"a"}],"rows":[[0e0,1.0]],"bag":{"b":[0.0,1e0]}}`:           true,
+	`{"leaf":{"s":"abc"},"list":[{"s":"a"}],"rows":[[1,1.0]]}`:                                   false,
+	`{"leaf":{"s":"abc"},"list":[{"s":"a"}],"bag":{"b":[-1.0]}}`:                                 false,
+	`{"leaf":{"s":"abc","i32":1e1000000000},"list":[{"s":"a"}]}`:                                 false,
+	`{"leaf":{"s":"abc","i32":1e-1000000000},"list":[{"s":"a"}]}`:                                false,
+	`{"leaf":{"s":"abc","i32":0e999999999,"u":-0.0e-999999999},"list":[{"s":"a"}]}`:              true,
+	`{"leaf":{"s":"abc","u64":1e99999999999999999999},"list":[{"s":"a"}]}`:                       false,
+	`{"leaf":{"s":"abc","o":{"a":1.0}},"list":[{"s":"a"}]}`:                                      false, // read by v2 within a JSON-method type
 	// The elements' keywords (items.), at each level.
 	`{"leaf":{"s":"abc"},"list":[{"s":"a"}],"picks":["x","y","x"],"rows":[[0,1],[],[2]]}`: true,
 	`{"leaf":{"s":"abc"},"list":[{"s":"a"}],"picks":["x","z"]}`:                           false,
@@ -423,7 +451,8 @@ var keywordSeeds = map[string]bool{
 	jsonEsc(`{"leaf":{"s":"ab%u0063","e":"%u00e9","fpw":"\"\\\/\b\f\n\r\t%ud83d%ude00"},"list":[{"s":"%u0061"}]}`): true,
 	`{"leaf":{"s":"abc","i32":2147483648},"list":[{"s":"a"}]}`:                                                     false,
 	`{"leaf":{"s":"abc","u64":18446744073709551616},"list":[{"s":"a"}]}`:                                           false,
-	`{"leaf":{"s":"abc","cnt":-0},"list":[{"s":"a"}]}`:                                                             false,
+	`{"leaf":{"s":"abc","cnt":-0},"list":[{"s":"a"}]}`:                                                             true,
+	`{"leaf":{"s":"abc","cnt":-1e0},"list":[{"s":"a"}]}`:                                                           false,
 	`{"leaf":{"s":"abc","fpw":"\ud800x"},"list":[{"s":"a"}]}`:                                                      false,
 }
 
@@ -442,14 +471,14 @@ func TestSinglePassAgreesWithTheReference(t *testing.T) {
 			accepted++
 		}
 	}
-	// The first eight seeds are valid, the rest are not.
-	for _, s := range fastSeeds[:8] {
+	// The first nine seeds are valid, the rest are not.
+	for _, s := range fastSeeds[:9] {
 		if !agree[fastBody](t, []byte(s), DefaultLimits) {
 			t.Fatalf("refused %s", s)
 		}
 	}
-	if accepted != 8 {
-		t.Fatalf("%d seeds accepted, want 8", accepted)
+	if accepted != 9 {
+		t.Fatalf("%d seeds accepted, want 9", accepted)
 	}
 	// FuzzSinglePass's seeds of fastSeeds[1]'s members are valid, each within
 	// the bound it cuts a body to.
@@ -858,6 +887,9 @@ func FuzzSinglePassSealed(f *testing.F) {
 	for s := range lateSealedSeeds {
 		f.Add([]byte(s))
 	}
+	for s := range integralSealedSeeds {
+		f.Add([]byte(s))
+	}
 	r := sealedRegistry(f)
 	tight := DefaultLimits
 	tight.MaxDepth = 6
@@ -941,7 +973,12 @@ var paramSeeds = []string{"", "ab", "abcdef", "Ab", "x", "z", "2026-02-28", "202
 	"/a~1b", "0/x", "10", "#", "2026-07-18t09:30:00z", "1998-12-31T23:59:60Z", "1990-12-31T15:59:59-24:00",
 	"2026-07-18T09:30:00,5Z", "15e-1", "0.10", "-4",
 	// Integers as JSON writes them, and text that is not UTF-8.
-	"007", "-07", "00", "+7", "-03", "01.5", "-0.0", "\xff", "a\xc3", "\xed\xa0\x80", "2026-02-2\xff"}
+	"007", "-07", "00", "+7", "-03", "01.5", "-0.0", "\xff", "a\xc3", "\xed\xa0\x80", "2026-02-2\xff",
+	// Integers with a fraction or an exponent, at the bounds and keywords,
+	// and exponents too costly to expand.
+	"3.0", "3e0", "-3e0", "-0.3e1", "4e0", "300e-2", "1.99e2", "2e2", "2.00e2", "1.5e0", "-6.0", "-0e5",
+	"9.00719925474099e15", "9007199254740993.0", "9007199254740990e0", "1e400", "1e-400", "0e999999999",
+	"1e1000000000", "1e-1000000000", "1e99999999999999999999", "-3.2768e4", "3.2767e4", "3.2768e4"}
 
 func TestParamFastPathAgreesWithBind(t *testing.T) {
 	p := fastParamsPlan(t)

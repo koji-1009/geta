@@ -57,7 +57,11 @@ func echoDrawing(ctx context.Context, in *drawingIn) (*drawing, error) {
 }
 
 // A sealed type is read into the variant its discriminator selects, written
-// back as that variant, and documented as oneOf with a mapping.
+// back as that variant, and documented as oneOf with a mapping, each member
+// fixing the discriminator to its tag: a value matches the one member its
+// tag selects, as geta reads it, and the discriminator changes no
+// validation outcome (OpenAPI 3.2 section 4.25). The variant's component
+// itself states no const.
 func TestSealedTypeRoundTrip(t *testing.T) {
 	var got drawing
 	c := drawingApp(t, func(ctx context.Context, in *drawingIn) (*drawing, error) {
@@ -79,7 +83,8 @@ func TestSealedTypeRoundTrip(t *testing.T) {
 
 	m := doc(t, c.App())
 	if s := compact(t, at(t, m, "components", "schemas", "shape")); s !=
-		`{"discriminator":{"mapping":{"circle":"#/components/schemas/circle","square":"#/components/schemas/square"},"propertyName":"kind"},"oneOf":[{"$ref":"#/components/schemas/circle"},{"$ref":"#/components/schemas/square"}]}` {
+		`{"discriminator":{"mapping":{"circle":"#/components/schemas/circle","square":"#/components/schemas/square"},"propertyName":"kind"},`+
+			`"oneOf":[{"$ref":"#/components/schemas/circle","properties":{"kind":{"const":"circle"}}},{"$ref":"#/components/schemas/square","properties":{"kind":{"const":"square"}}}]}` {
 		t.Fatal(s)
 	}
 	if s := compact(t, at(t, m, "components", "schemas", "drawing", "properties", "main")); s != `{"$ref":"#/components/schemas/shape"}` {
@@ -89,7 +94,8 @@ func TestSealedTypeRoundTrip(t *testing.T) {
 	// the request's schemas are components of their own, the discriminator
 	// mapping among them naming the request's variants.
 	if s := compact(t, at(t, m, "components", "schemas", "shape-Input")); s !=
-		`{"discriminator":{"mapping":{"circle":"#/components/schemas/circle-Input","square":"#/components/schemas/square-Input"},"propertyName":"kind"},"oneOf":[{"$ref":"#/components/schemas/circle-Input"},{"$ref":"#/components/schemas/square-Input"}]}` {
+		`{"discriminator":{"mapping":{"circle":"#/components/schemas/circle-Input","square":"#/components/schemas/square-Input"},"propertyName":"kind"},`+
+			`"oneOf":[{"$ref":"#/components/schemas/circle-Input","properties":{"kind":{"const":"circle"}}},{"$ref":"#/components/schemas/square-Input","properties":{"kind":{"const":"square"}}}]}` {
 		t.Fatal(s)
 	}
 	if s := compact(t, at(t, m, "components", "schemas", "drawing-Input", "properties", "main")); s != `{"$ref":"#/components/schemas/shape-Input"}` {

@@ -469,13 +469,15 @@ func TestFormatTypesInTheDocument(t *testing.T) {
 		// Each states the longest string a request may hold, MaxStringLength
 		// (Limits), and an array the most items; a format whose strings have
 		// a longest (date, ipv4, ipv6, uuid) states its own, as an enum does.
+		// A required list holds one value at least; a date path segment is
+		// never empty, so it needs no minLength.
 		"day": `{"format":"date","type":"string"}`, "at": `{"format":"time","maxLength":4096,"type":"string"}`,
 		"X-Since": `{"format":"date-time","maxLength":4096,"type":"string"}`, "for": `{"format":"duration","maxLength":4096,"type":"string"}`,
-		"addr":     `{"items":{"format":"ipv4","type":"string"},"maxItems":8192,"type":"array"}`,
+		"addr":     `{"items":{"format":"ipv4","type":"string"},"maxItems":8192,"minItems":1,"type":"array"}`,
 		"X-Client": `{"format":"ipv4","type":"string"}`, "X-Origin": `{"format":"ipv6","type":"string"}`,
-		// A cookie carries no space or semicolon, nor a header whitespace at
-		// either end or a control character: the document says so.
-		"path":     `{"format":"json-pointer","maxLength":4096,"pattern":"^[\\x20\\x21\\x23-\\x3A\\x3C-\\x5B\\x5D-\\x7E]*$","type":"string"}`,
+		// A header carries no whitespace at either end or control character:
+		// the document says so. A cookie, percent-decoded, carries any text.
+		"path":     `{"format":"json-pointer","maxLength":4096,"type":"string"}`,
 		"X-Secret": `{"format":"password","maxLength":4096,"pattern":"^(?:[^\\x00-\\x20\\x7F](?:[^\\x00-\\x08\\x0A-\\x1F\\x7F]*[^\\x00-\\x20\\x7F])?)?$","type":"string"}`,
 		"pointer":  `{"format":"json-pointer","maxLength":4096,"type":"string"}`, "relative": `{"format":"relative-json-pointer","maxLength":4096,"type":"string"}`,
 	} {

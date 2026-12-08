@@ -343,8 +343,9 @@ type srRawGot struct {
 
 // identity is taken in any case; a JSON body's media type takes any
 // parameters; a malformed Content-Type is a 415; a raw body's media type is
-// compared in any case; an empty body for an io.Reader is missing; an
-// input's raw body may be an event stream's bytes.
+// compared in any case; zero bytes of the media type are an io.Reader at its
+// end, and no content a missing one; an input's raw body may be an event
+// stream's bytes.
 func TestContentTypeAndCodingDetails(t *testing.T) {
 	c := getatest.New(t, geta.Table{Routes: []geta.Entry{
 		{Path: "/j", Route: post(checkedOK[srNoQueryIn])},
@@ -387,7 +388,10 @@ func TestContentTypeAndCodingDetails(t *testing.T) {
 	if res := c.Content(http.MethodPost, "/c", "TEXT/CSV", []byte("a,b")); res.Status != 200 || res.JSON[srRawGot]().Got != "a,b" {
 		t.Fatal(res.Status, res.Text())
 	}
-	if res := c.Content(http.MethodPost, "/r", "text/csv", nil); res.Status != 400 ||
+	if res := c.Content(http.MethodPost, "/r", "text/csv", nil); res.Status != 200 || res.JSON[srRawGot]().Got != "" {
+		t.Fatal(res.Status, res.Text())
+	}
+	if res := c.Post("/r", nil); res.Status != 400 ||
 		fmt.Sprint(listed(res.Problem())) != "[body $: missing required request body]" {
 		t.Fatal(res.Status, res.Text())
 	}
@@ -486,6 +490,12 @@ func TestJSONBodyRulesOverHTTP(t *testing.T) {
 	if res := c.Post("/i", srGood); res.Status != 200 {
 		t.Fatal(res.Status, res.Text())
 	}
+	// An integer is any number with no fractional part, however written.
+	for _, small := range []string{"1.0", "1e0", "-1.28e2", "100e-2", "-0"} {
+		if res := c.Post("/i", srWith("small", small)); res.Status != 200 {
+			t.Fatal(small, res.Status, res.Text())
+		}
+	}
 	for body, want := range map[string]string{
 		srGood + ` {}`:                                  "body $: trailing data after the JSON value",
 		srGood[:len(srGood)-1]:                          "body $: unexpected end of JSON input",
@@ -495,9 +505,10 @@ func TestJSONBodyRulesOverHTTP(t *testing.T) {
 		srWith("list", "[null]"):                        "body $.list[0]: expected integer, got null",
 		srWith("name", "null"):                          "body $.name: expected string, got null",
 		srWith("name", "7"):                             "body $.name: expected string, got integer",
-		srWith("small", "1.0"):                          "body $.small: expected integer, got number",
-		srWith("small", "1e0"):                          "body $.small: expected integer, got number",
+		srWith("small", "1.5"):                          "body $.small: expected integer, got number",
+		srWith("small", "1e-1"):                         "body $.small: expected integer, got number",
 		srWith("small", "128"):                          "body $.small: 128 is out of range for int8",
+		srWith("small", "1.28e2"):                       "body $.small: 1.28e2 is out of range for int8",
 		srWith("f32", "1e40"):                           "body $.f32: 1e40 is out of range for float32",
 		srWith("f64", "1e400"):                          "body $.f64: 1e400 is out of range for float64",
 		srWith("map", `{"a":1,"b":2,"c":3}`):            "body $.map: object has 3 members, over the ceiling of 2",

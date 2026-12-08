@@ -173,18 +173,29 @@ func (f *fastDecoder) value(c *codec, s *schema, dst reflect.Value) bool {
 			return true
 		}
 	case kInt, kUint:
-		if raw.Kind() != '0' || !isIntegerLiteral(string(raw)) {
+		if raw.Kind() != '0' {
 			return false
 		}
-		n, err := strconv.ParseFloat(string(raw), 64)
-		if err != nil || !numOK(s, []byte(raw), n) {
+		// Any number with a zero fractional part, in the type's range, as
+		// check takes it; v2 would take only a literal (integerLiterals).
+		n, u, integral, fits := integerOf(string(raw), c.kind == kInt, c.t.Bits())
+		near := float64(n)
+		if c.kind == kUint {
+			near = float64(u)
+		}
+		if !integral || !fits || !numOK(s, []byte(raw), near) {
 			return false
 		}
 		if c.direct {
 			if f.hashing > 0 {
 				f.last = hashNumber(string(raw))
 			}
-			return setInteger(c, raw, dst)
+			if c.kind == kInt {
+				dst.SetInt(n)
+			} else {
+				dst.SetUint(u)
+			}
+			return true
 		}
 	case kFloat:
 		if raw.Kind() != '0' {
@@ -212,7 +223,7 @@ func (f *fastDecoder) value(c *codec, s *schema, dst reflect.Value) bool {
 				return false
 			}
 		case "integer", "number":
-			if raw.Kind() != '0' || (s.Type == "integer" && !isIntegerLiteral(string(raw))) {
+			if raw.Kind() != '0' || (s.Type == "integer" && !isIntegral(string(raw))) {
 				return false
 			}
 			// As the reference path: past float64's range n is an infinity.
@@ -289,26 +300,6 @@ func nesting(raw []byte) int {
 		}
 	}
 	return deepest
-}
-
-// setInteger sets dst, of c's integer kind, to raw, a JSON integer, and
-// reports false where v2 refuses raw: out of the type's range, or negative
-// (-0 too) for an unsigned type.
-func setInteger(c *codec, raw jsontext.Value, dst reflect.Value) bool {
-	if c.kind == kInt {
-		n, err := strconv.ParseInt(string(raw), 10, c.t.Bits())
-		if err != nil {
-			return false
-		}
-		dst.SetInt(n)
-		return true
-	}
-	n, err := strconv.ParseUint(string(raw), 10, c.t.Bits())
-	if err != nil {
-		return false
-	}
-	dst.SetUint(n)
-	return true
 }
 
 // intern returns b as a string. Like v2 (makeString in encoding/json/v2), it

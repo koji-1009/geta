@@ -58,9 +58,13 @@ type headerOut struct {
 	field    string // the Go field's name
 }
 
+// cookieOut is a cookie field, a *Cookie[T]: c is T's codec, and use the
+// schema the Value is checked against (setCookie) and documented with.
 type cookieOut struct {
 	name  string
 	index []int
+	c     *codec
+	use   *schema
 }
 
 // specialPlan writes an Out that is not a JSON body.
@@ -174,7 +178,11 @@ func (r *registry) envelope(t reflect.Type) (*outPlan, error) {
 				use, _ := carried("header", h, c.use())
 				p.headers = append(p.headers, headerOut{name: h, index: index, c: c, optional: opt, use: use, desc: f.Tag.Get("doc"), field: f.Name})
 			} else if ck, isC := f.Tag.Lookup("cookie"); isC {
-				p.cookies = append(p.cookies, cookieOut{name: ck, index: index})
+				co, err := r.cookieOut(f, ck, index)
+				if err != nil {
+					return fmt.Errorf("%s.%s: %w", t, f.Name, err)
+				}
+				p.cookies = append(p.cookies, co)
 			} else if b := f.Tag.Get("body"); b != "json" {
 				// Raw bytes of the media type, or one of the media types, the
 				// tag names; checkEnvelopeField has parsed it.
@@ -207,6 +215,32 @@ func (r *registry) envelope(t reflect.Type) (*outPlan, error) {
 		}
 	}
 	return p, nil
+}
+
+// cookieOut plans f, a *Cookie[T] field checkEnvelopeField has accepted,
+// tagged cookie:"name". T and the schema tag are judged as a cookie
+// parameter of type T's are (paramPlan), since a cookie parameter reads the
+// Value back; getavet applies the same rules (checkEnvelopeField, and the
+// schema tag as a request's).
+func (r *registry) cookieOut(f reflect.StructField, name string, index []int) (cookieOut, error) {
+	t, _ := cookieOf(f.Type)
+	c, err := r.codecFor(t)
+	if err != nil {
+		return cookieOut{}, err
+	}
+	if err := cookieValueType(name, t.String(), vetKind(c)); err != nil {
+		return cookieOut{}, err
+	}
+	use, err := r.constrain(f.Tag.Get("schema"), c.use())
+	if err != nil {
+		return cookieOut{}, err
+	}
+	// A cookie, percent-encoded, carries any text (carriers), so the schema
+	// needs no pattern.
+	if err := use.checkValues(c); err != nil {
+		return cookieOut{}, err
+	}
+	return cookieOut{name: name, index: index, c: c, use: use}, nil
 }
 
 // locationField describes the Location header field for checkSuccess, or
@@ -527,12 +561,13 @@ func (p *outPlan) setHeaders(h http.Header, v reflect.Value) error {
 		out = append(out, header{ho.name, s})
 	}
 	cookies := len(out)
-	for _, co := range p.cookies {
-		c := v.FieldByIndex(co.index).Interface().(*http.Cookie)
-		if c == nil {
+	for i := range p.cookies {
+		co := &p.cookies[i]
+		fv := v.FieldByIndex(co.index)
+		if fv.IsNil() {
 			continue
 		}
-		line, err := setCookie(co.name, c)
+		line, err := co.setCookie(fv.Interface().(outCookie))
 		if err != nil {
 			return fmt.Errorf("cookie %s: %w", co.name, err)
 		}
@@ -554,7 +589,7 @@ var reservedHeaders = map[string]string{
 	"Content-Type":           bodyHeader,
 	"Content-Length":         bodyHeader,
 	"X-Content-Type-Options": bodyHeader,
-	"Set-Cookie":             "is reserved; use a *http.Cookie field tagged `cookie:\"name\"`",
+	"Set-Cookie":             "is reserved; use a *geta.Cookie[T] field tagged `cookie:\"name\"`",
 }
 
 const bodyHeader = "is reserved for the body geta writes"

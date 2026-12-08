@@ -446,15 +446,15 @@ func TestGetasOwn405And400WriteFailuresAbort(t *testing.T) {
 }
 
 type cookieBadHeader struct {
-	H    string       `header:"X-H"`
-	C    *http.Cookie `cookie:"c"`
-	Body ok           `body:"json"`
+	H    string               `header:"X-H"`
+	C    *geta.Cookie[string] `cookie:"c"`
+	Body ok                   `body:"json"`
 }
 
 type cookieBadStatus struct {
-	Status int          `status:"200"`
-	C      *http.Cookie `cookie:"c"`
-	Body   ok           `body:"json"`
+	Status int                  `status:"200"`
+	C      *geta.Cookie[string] `cookie:"c"`
+	Body   ok                   `body:"json"`
 }
 
 // notJSON writes output that is not JSON.
@@ -463,14 +463,14 @@ type notJSON struct{}
 func (notJSON) MarshalJSON() ([]byte, error) { return []byte("{"), nil }
 
 type cookieBadBody struct {
-	C    *http.Cookie `cookie:"c"`
-	Body notJSON      `body:"json"`
+	C    *geta.Cookie[string] `cookie:"c"`
+	Body notJSON              `body:"json"`
 }
 
 // An envelope whose header, status field, or body fails leaves none of its
 // cookies on the 500.
 func TestAFailedEnvelopeLeavesNoCookie(t *testing.T) {
-	ck := &http.Cookie{Name: "c", Value: "v"}
+	ck := &geta.Cookie[string]{Value: "v"}
 	a := accepts(t, geta.Table{Routes: []geta.Entry{
 		{Path: "/h", Route: get(func(context.Context, *empty) (*cookieBadHeader, error) {
 			return &cookieBadHeader{H: "a\nb", C: ck}, nil
@@ -587,11 +587,10 @@ func TestAComponentSplitsWhereOnlyWhatItReachesDiffers(t *testing.T) {
 	}
 }
 
-// A cookie parameter's schema states what a cookie carries for a string and
-// an application's geta.FormatType, joining an author's pattern in allOf,
-// and states nothing for a number or a format type every value of which a
-// cookie carries; an output header of a geta.FormatType states what a header
-// carries.
+// A cookie parameter, percent-decoded, carries any text, so its schema
+// states no pattern of its own for a number, a format type, an
+// application's geta.FormatType, or a string, and an author's pattern stays
+// alone; an output header of a geta.FormatType states what a header carries.
 func TestWhatACookieAndAnOutputHeaderCarryIsDocumented(t *testing.T) {
 	h := func(context.Context, *struct {
 		C1 *int       `cookie:"c1"`
@@ -604,10 +603,10 @@ func TestWhatACookieAndAnOutputHeaderCarryIsDocumented(t *testing.T) {
 	m := doc(t, accepts(t, one("/x", get(h))))
 	schemas := map[string]string{}
 	for _, p := range at(t, m, "paths", "/x", "get", "parameters").([]any) {
-		schemas[p.(map[string]any)["name"].(string)] = compact(t, p.(map[string]any)["schema"])
+		schemas[p.(map[string]any)["name"].(string)] = compact(t, at(t, p, "schema"))
 	}
 	if strings.Contains(schemas["c1"], "pattern") || strings.Contains(schemas["c2"], "pattern") ||
-		!strings.Contains(schemas["c3"], "pattern") || !strings.Contains(schemas["c4"], "allOf") {
+		strings.Contains(schemas["c3"], "pattern") || strings.Contains(schemas["c4"], "allOf") || !strings.Contains(schemas["c4"], `"pattern":"^a"`) {
 		t.Fatalf("%v", schemas)
 	}
 	var in *signupIn

@@ -285,7 +285,7 @@ func TestScopesMistakesAreRefused(t *testing.T) {
 // documented, and a header of a type no header carries is refused.
 func TestProblemEnvelopeEmbeddedFields(t *testing.T) {
 	type CookieMeta struct {
-		Session *http.Cookie `cookie:"sid"`
+		Session *geta.Cookie[string] `cookie:"sid"`
 	}
 	type withEmbeddedCookie struct {
 		CookieMeta

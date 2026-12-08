@@ -432,15 +432,15 @@ func TestCORSExposesMiddlewareAndDescribedHeaders(t *testing.T) {
 	// A middleware's own header is exposed; a cookie an envelope sets, and a
 	// Set-Cookie a middleware declares, never are.
 	type session struct {
-		Cookie *http.Cookie `cookie:"sid"`
-		Body   ok           `body:"json"`
+		Cookie *geta.Cookie[string] `cookie:"sid"`
+		Body   ok                   `body:"json"`
 	}
 	a = accepts(t, withRoot(one("/session", geta.Route{Post: geta.Op(http.StatusOK,
 		func(_ context.Context, in *write) (*session, error) {
 			if err := in.Check("", time.Time{}); err != nil {
 				return nil, err
 			}
-			return &session{Cookie: &http.Cookie{Name: "sid", Value: "v"}, Body: ok{true}}, nil
+			return &session{Cookie: &geta.Cookie[string]{Value: "v"}, Body: ok{true}}, nil
 		}, geta.Doc{})}), cors, busy(), setCookie))
 	r = do(t, a, "POST", "/session", origin...)
 	if r.Code != 200 || r.Header().Get("Set-Cookie") == "" {

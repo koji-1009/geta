@@ -102,21 +102,6 @@
         ],
         "type": "object"
       },
-      "SessionEvent": {
-        "additionalProperties": false,
-        "properties": {
-          "kind": {
-            "enum": [
-              "revoked"
-            ],
-            "type": "string"
-          }
-        },
-        "required": [
-          "kind"
-        ],
-        "type": "object"
-      },
       "SessionRole": {
         "additionalProperties": false,
         "properties": {
@@ -988,11 +973,7 @@
         "responses": {
           "200": {
             "content": {
-              "text/event-stream": {
-                "schema": {
-                  "$ref": "#/components/schemas/SessionEvent"
-                }
-              }
+              "text/event-stream": {}
             },
             "description": "An event stream; each event's data is one JSON value"
           },

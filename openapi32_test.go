@@ -2,7 +2,6 @@ package geta_test
 
 import (
 	"context"
-	"net/http"
 	"strings"
 	"testing"
 
@@ -14,9 +13,9 @@ type plainEvent struct {
 }
 
 type cookieOut struct {
-	Session *http.Cookie `cookie:"sid"`
-	Theme   *http.Cookie `cookie:"theme"`
-	Body    ok           `body:"json"`
+	Session *geta.Cookie[string] `cookie:"sid"`
+	Theme   *geta.Cookie[string] `cookie:"theme" schema:"enum=light|dark"`
+	Body    ok                   `body:"json"`
 }
 
 func versionTable() geta.Table {
@@ -58,7 +57,7 @@ func TestOpenAPIDefaultsTo31(t *testing.T) {
 	if at(t, m, "openapi") != "3.1.0" {
 		t.Fatal(m["openapi"])
 	}
-	if got := compact(t, at(t, m, "paths", "/named", "get", "responses", "200", "content")); got != `{"text/event-stream":{"schema":{"$ref":"#/components/schemas/change"}}}` {
+	if got := compact(t, at(t, m, "paths", "/named", "get", "responses", "200", "content")); got != `{"text/event-stream":{}}` {
 		t.Fatal(got)
 	}
 	if _, has := at(t, m, "paths", "/named", "get", "responses", "200").(map[string]any)["summary"]; has {

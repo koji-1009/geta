@@ -176,8 +176,10 @@ type directBounds struct {
 	F64 *float64     `json:"f64,omitzero"`
 }
 
-// The leaves the single pass sets itself take and refuse what v2 takes and
-// refuses, at the bounds of each type, and hold the value v2 sets.
+// The leaves the single pass sets itself take and refuse what the reference
+// path takes and refuses, at the bounds of each type, and hold the value it
+// sets: what v2 reads, but an integer in any form with no fractional part
+// (1.0, 1e2, and -0 for an unsigned type, which v2 refuses).
 func TestSinglePassAgreesOnPlainLeafBounds(t *testing.T) {
 	r := newRegistry()
 	c, err := r.codecFor(reflect.TypeFor[directBounds]())
@@ -196,10 +198,23 @@ func TestSinglePassAgreesOnPlainLeafBounds(t *testing.T) {
 		`"i64":9223372036854775807`: true, `"i64":-9223372036854775808`: true,
 		`"i64":9223372036854775808`: false, `"i64":-9223372036854775809`: false,
 		`"i":9223372036854775807`: true, `"i":-9223372036854775808`: true, `"i":9223372036854775808`: false,
-		`"i":-0`: true, `"i":1.0`: false, `"i":1e2`: false, `"i":"1"`: false,
+		`"i":-0`: true, `"i":"1"`: false,
+		// An integer in any form with no fractional part, which the single
+		// pass sets itself and the reference path writes as a literal for v2.
+		`"i":1.0`: true, `"i":1e2`: true, `"i":100e-2`: true, `"i":-1.5e1`: true, `"i":-0.0e7`: true,
+		`"i":1.5`: false, `"i":1e-1`: false, `"i":5e-324`: false,
+		`"i":9.223372036854775807e18`: true, `"i":9223372036854775808.0`: false,
+		`"i64":-9.223372036854775808e18`: true, `"i64":-92233720368547758090e-1`: false,
+		`"i8":-1.28e2`: true, `"i8":1.28e2`: false, `"i32":2147483647.000`: true, `"i32":2.147483648e9`: false,
 		`"u":18446744073709551615`: true, `"u64":18446744073709551615`: true,
 		`"u64":18446744073709551616`: false, `"u64":99999999999999999999`: false,
-		`"u":0`: true, `"u":-0`: false, `"u":-1`: false, `"u8":-0`: false, `"u8":255`: true, `"u8":256`: false,
+		`"u64":18446744073709551615.0`: true, `"u64":1.8446744073709551615e19`: true, `"u64":18446744073709551616e0`: false,
+		`"u":0`: true, `"u":-0`: true, `"u":-1`: false, `"u8":-0`: true, `"u8":255`: true, `"u8":256`: false,
+		`"u":-0.0`: true, `"u8":-0e5`: true, `"u":-1e0`: false, `"u8":2.55e2`: true, `"u8":2.56e2`: false,
+		`"u32":4.294967295e9`: true, `"u32":4294967296.0`: false, `"c":6.5535e4`: true, `"c":-0`: true,
+		// Exponents that would be costly to expand are decided from the digits.
+		`"i":1e1000000000`: false, `"i":1e-1000000000`: false, `"i":0e999999999`: true, `"u":-0e-999999999`: true,
+		`"u64":1e99999999999999999999`: false, `"i":1e-99999999999999999999`: false,
 		`"c":65535`: true, `"c":65536`: false,
 		`"f32":3.4028234663852886e38`: true, `"f32":-3.4028235e38`: true, `"f32":3.4028236e38`: false, `"f32":1e39`: false,
 		`"f32":1e-46`: true, `"f32":1.401298464324817e-45`: true,
@@ -233,6 +248,16 @@ func TestSinglePassAgreesOnPlainLeafBounds(t *testing.T) {
 	var want directBounds
 	if err := json.Unmarshal(data, &want, r.decOpts); err != nil || math.Signbit(*want.F64) != math.Signbit(*got.F64) {
 		t.Fatalf("%v %v", err, *want.F64)
+	}
+	// An integer in another form holds its exact value on both paths.
+	got = directBounds{}
+	data = []byte(`{"v":"x","i":1e2,"i8":-1.28e2,"i64":9007199254740993.0,"u":-0,"u64":1.8446744073709551615e19,"c":6.5535e4}`)
+	if ok, _ := agreeValue(t, r, c.t, data, DefaultLimits); !ok ||
+		!singlePassIn(r, c, c.use(), data, DefaultLimits, reflect.ValueOf(&got).Elem()) {
+		t.Fatal("refused")
+	}
+	if *got.I != 100 || *got.I8 != -128 || *got.I64 != 9007199254740993 || *got.U != 0 || *got.U64 != math.MaxUint64 || *got.C != 65535 {
+		t.Fatalf("%v %v %v %v %v %v", *got.I, *got.I8, *got.I64, *got.U, *got.U64, *got.C)
 	}
 }
 

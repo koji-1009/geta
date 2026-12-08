@@ -85,8 +85,9 @@ type schema struct {
 	Examples   []string
 	Deprecated bool
 
-	// A sealed type.
+	// A sealed type. tags holds the discriminator value of each of OneOf.
 	OneOf         []*schema
+	tags          []string
 	Discriminator string
 	Mapping       map[string]string // tag → component reference
 }
@@ -565,14 +566,15 @@ func (s *schema) set(key, val string) error {
 		s.Enum, s.numEnum = vals, nil
 		if s.Type == "integer" || s.Type == "number" {
 			// The document writes members verbatim, so each must be a JSON
-			// number, and an integer's must have no fraction or exponent.
+			// number, and an integer's must have no fraction or exponent:
+			// a request may send 1.0 for 1, but the tag writes 1.
 			nums := make([]decimal, len(vals))
 			for i, v := range vals {
 				switch {
 				case !jsonNumberSyntax.MatchString(v):
 					return fmt.Errorf("member %q is not a JSON number", v)
 				case s.Type == "integer" && !isIntegerLiteral(v):
-					return fmt.Errorf("member %q is not an integer", v)
+					return fmt.Errorf("member %q is not an integer literal", v)
 				}
 				nums[i] = parseDecimal(v)
 			}
@@ -684,7 +686,13 @@ func (s *schema) checkValues(c *codec) error {
 		}
 		d := &decoder{limits: unbounded, written: true}
 		if c != nil {
-			d.check(c, s, paramValue(c, text), "")
+			v := paramValue(c, text)
+			// The document writes the value as given, so an integer's is an
+			// integer literal (20, not 2e1), as an enum member is.
+			if (c.kind == kInt || c.kind == kUint) && !isIntegerLiteral(text) {
+				v = text
+			}
+			d.check(c, s, v, "")
 		} else {
 			d.str(s, text, "")
 		}
@@ -850,10 +858,12 @@ func (s *schema) consistent() error {
 func (s *schema) numberMember(lit string, i int) error {
 	var err error
 	switch {
-	case s.goInt != nil && s.goInt.Kind() >= reflect.Uint && s.goInt.Kind() <= reflect.Uintptr:
-		_, err = strconv.ParseUint(lit, 10, s.goInt.Bits())
 	case s.goInt != nil:
-		_, err = strconv.ParseInt(lit, 10, s.goInt.Bits())
+		// As a request's integer is read: -0 is 0, which a uint holds.
+		unsigned := s.goInt.Kind() >= reflect.Uint && s.goInt.Kind() <= reflect.Uintptr
+		if _, _, _, fits := integerOf(lit, !unsigned, s.goInt.Bits()); !fits {
+			err = strconv.ErrRange
+		}
 	case s.Type == "number" && (s.Format == "float" || s.Format == "double"):
 		bits := 64
 		if s.Format == "float" {
@@ -1173,9 +1183,16 @@ func (s *schema) render(lim *Limits, split map[string]bool) map[string]any {
 	}
 	m := map[string]any{}
 	if len(s.OneOf) > 0 {
+		// Each member fixes the discriminator to its tag, so a value matches
+		// only the variant its discriminator selects, as geta reads it
+		// (checkOneOf): the discriminator object changes no validation
+		// outcome (3.2 §4.25). The variant's own component states no const,
+		// since the type alone is read without the tag check.
 		refs := make([]any, len(s.OneOf))
 		for i, v := range s.OneOf {
-			refs[i] = v.render(lim, split)
+			r := v.render(lim, split)
+			r["properties"] = map[string]any{s.Discriminator: map[string]any{"const": s.tags[i]}}
+			refs[i] = r
 		}
 		m["oneOf"] = refs
 		mapping := s.Mapping

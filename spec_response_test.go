@@ -256,11 +256,11 @@ func TestEnvelopeFieldRefusals(t *testing.T) {
 		H []string `header:"X-H"`
 	}
 	type twoCookies struct {
-		A *http.Cookie `cookie:"a"`
-		B *http.Cookie `cookie:"a"`
+		A *geta.Cookie[string] `cookie:"a"`
+		B *geta.Cookie[string] `cookie:"a"`
 	}
 	type cookieDoc struct {
-		A *http.Cookie `cookie:"a" doc:"the session"`
+		A *geta.Cookie[string] `cookie:"a" doc:"the session"`
 	}
 	type bodyDoc struct {
 		B ok `body:"json" doc:"the item"`
@@ -516,7 +516,7 @@ type rsDefectHeader struct {
 }
 
 type rsDefectCookie struct {
-	C *http.Cookie `cookie:"sid"`
+	C *geta.Cookie[string] `cookie:"sid"`
 }
 
 // Every defect a response can have is a 500 that carries a fresh urn:uuid
@@ -533,7 +533,7 @@ func TestEveryResponseDefectCarriesAnInstance(t *testing.T) {
 		"/ownjson": get(func(context.Context, *empty) (*brokenOut, error) { return &brokenOut{}, nil }),
 		"/header":  get(func(context.Context, *empty) (*rsDefectHeader, error) { return &rsDefectHeader{Note: "a\nb"}, nil }),
 		"/cookie": get(func(context.Context, *empty) (*rsDefectCookie, error) {
-			return &rsDefectCookie{C: &http.Cookie{Value: "a;b"}}, nil
+			return &rsDefectCookie{C: &geta.Cookie[string]{Value: "v", Domain: "a;b"}}, nil
 		}),
 		"/reader": get(func(context.Context, *empty) (*rsReaderOut, error) { return &rsReaderOut{}, nil }),
 		"/sealed": get(func(context.Context, *empty) (*drawing, error) { return &drawing{Others: []shape{}}, nil }),

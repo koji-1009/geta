@@ -30,7 +30,7 @@ type Handler struct {
 // negative MaxAge (Max-Age=0 on the wire). An envelope with no body field
 // answers 204.
 type LoggedOut struct {
-	Session *http.Cookie `cookie:"sid"`
+	Session *geta.Cookie[string] `cookie:"sid"`
 }
 
 func (h Handler) Post(ctx context.Context, _ *struct{}) (*LoggedOut, error) {

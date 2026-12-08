@@ -126,6 +126,6 @@ func Policy(s *Sessions) geta.Policy {
 // makes; a page on another site altogether needs SameSite=None, which a
 // browser takes only with Secure. secure is false only for a server on plain
 // HTTP that is not localhost, which no browser should be logging in to.
-func Cookie(sid string, maxAge int, secure bool) *http.Cookie {
-	return &http.Cookie{Value: sid, Path: "/", MaxAge: maxAge, HttpOnly: true, Secure: secure, SameSite: http.SameSiteLaxMode}
+func Cookie(sid string, maxAge int, secure bool) *geta.Cookie[string] {
+	return &geta.Cookie[string]{Value: sid, Path: "/", MaxAge: maxAge, HttpOnly: true, Secure: secure, SameSite: http.SameSiteLaxMode}
 }
